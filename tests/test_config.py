@@ -20,8 +20,9 @@ def test_frontend_states_match():
     text = (ROOT / "frontend/src/lib/states.ts").read_text()
     pending = re.search(r"UI_PENDING_STATES[^=]*=\s*\[([^\]]*)\]", text).group(1)
     assert sorted(re.findall(r"'([A-Z]{2})'", pending)) == sorted(config.UI_PENDING_STATES)
-    years = re.search(r"UI_YEARS[^=]*=\s*\[([^\]]*)\]", text).group(1)
-    assert [int(y) for y in re.findall(r"\d{4}", years)] == list(config.UI_YEARS)
+    for name in ("UI_YEARS", "TAX_YEARS"):
+        years = re.search(name + r"[^=]*=\s*\[([^\]]*)\]", text).group(1)
+        assert [int(y) for y in re.findall(r"\d{4}", years)] == list(getattr(config, name)), name
 
 
 def test_frontend_state_list_matches():

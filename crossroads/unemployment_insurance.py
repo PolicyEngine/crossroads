@@ -28,8 +28,8 @@ def unsupported_reason(state: str, year: int = YEAR) -> str | None:
     if state not in UI_SUPPORTED_STATES:
         return f"Unknown state: {state}"
     if year not in UI_YEARS:
-        years = ", ".join(str(y) for y in UI_YEARS)
-        return f"Unemployment insurance is modeled for the {years} tax year only"
+        years = " and ".join(str(y) for y in UI_YEARS)
+        return f"Unemployment insurance is modeled for the {years} tax years only"
     return None
 
 

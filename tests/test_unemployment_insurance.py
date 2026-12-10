@@ -105,7 +105,7 @@ def test_pending_states_are_refused(state):
 def test_years_before_2026_are_refused():
     household = _single("CA", 52_000)
     household.year = 2025
-    with pytest.raises(ValueError, match="2026 tax year only"):
+    with pytest.raises(ValueError, match="2026 and 2027 tax years only"):
         compare(household, LosingEmployment())
 
 

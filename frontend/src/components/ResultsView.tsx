@@ -83,11 +83,13 @@ function CoverageCard({
   after,
   state,
   afterState,
+  hasCounty,
 }: {
   before: PersonCoverage[];
   after: PersonCoverage[];
   state: string;
   afterState: string;
+  hasCounty: boolean;
 }) {
   // People are matched by label: a change can add or remove people.
   const labels = Array.from(new Set([...before.map((p) => p.label), ...after.map((p) => p.label)]));
@@ -126,6 +128,11 @@ function CoverageCard({
           plan. Medicaid and CHIP are not given a dollar value. Federal rules limit Medicaid premiums and cost
           sharing (42 CFR 447.50–447.57); cost sharing is not modeled for any coverage.
         </p>
+        {!hasCounty && (
+          <p>
+            No county was entered, so marketplace premiums use the model&apos;s default county for the state.
+          </p>
+        )}
         <p>
           Employer plan premiums are not modeled, and children are assumed to be on an adult&apos;s employer plan.
           Coverage is assessed on income over the year; Medicaid, CHIP and marketplace rules look at monthly or
@@ -388,6 +395,11 @@ function Assumptions({ result }: { result: SimulationResult }) {
             .
           </li>
         )}
+        {result.unemployment.length > 0 && result.model.year === 2027 && (
+          <li>
+            Where a state has not published its 2027 benefit amounts, the model uses its latest published values.
+          </li>
+        )}
         {result.unemployment.length > 0 && (
           <li>
             A job loss is modeled as weeks without pay, then a return to the same pay. Employer health coverage is
@@ -453,6 +465,7 @@ export default function ResultsView({
         after={result.after.coverage}
         state={household.state}
         afterState={afterState}
+        hasCounty={Boolean(household.county)}
       />
 
       <div className="flex justify-center">

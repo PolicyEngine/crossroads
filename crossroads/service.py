@@ -7,10 +7,12 @@ income curve across the head's earnings.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .compare import calculate_cliff_analysis, compare_multiple
-from .config import POLICYENGINE_US_VERSION, STATE_NAMES
+from .config import POLICYENGINE_US_VERSION, STATE_NAMES, TAX_YEARS, YEAR
+from .counties import is_county_in_state
 from .events import (
     ChildAgingOut,
     Divorce,
@@ -27,11 +29,11 @@ from .events import (
     Unemployment,
 )
 from .events.base import LifeEvent
-from .household import Household, Person
+from .household import Household, Person, county_code
 from .metadata import IN_NET_CATEGORIES, ROWS
 
 # Bump when the response shape changes, so cached responses aren't reused.
-RESPONSE_VERSION = 2
+RESPONSE_VERSION = 3
 
 MAX_CHILDREN = 10
 MAX_INCOME = 10_000_000
@@ -51,7 +53,10 @@ def create_household_from_request(data: dict) -> Household:
     state = str(data.get("state", "CA")).upper()
     if state not in STATE_NAMES:
         raise ValueError(f"Unknown state: {state}")
-    year = int(_number(data, "year", 2026, 2023, 2030))
+    year = int(data.get("year") or YEAR)
+    if year not in TAX_YEARS:
+        raise ValueError("Tax year must be " + _years_text())
+    county, zip_code = _location(state, data.get("county"), data.get("zipCode"))
     head = Person(
         age=int(_number(data, "age", 30, 15, 120)),
         employment_income=_number(data, "income", 0, 0, MAX_INCOME),
@@ -76,7 +81,28 @@ def create_household_from_request(data: dict) -> Household:
         if not 0 <= age <= 25:
             raise ValueError("Child ages must be between 0 and 25")
         members.append(Person(age=age, has_esi=family_esi))
-    return Household(state=state, members=members, year=year)
+    return Household(state=state, members=members, year=year, county=county, zip_code=zip_code)
+
+
+def _years_text() -> str:
+    years = [str(y) for y in TAX_YEARS]
+    return ", ".join(years[:-1]) + " or " + years[-1]
+
+
+def _location(state: str, county: Any, zip_code: Any) -> tuple[str | None, str | None]:
+    """Validated county code and ZIP code. Without a county, policyengine-us
+    uses the state's first county for marketplace premiums."""
+    code = None
+    if county:
+        code = county_code(str(county), state)
+        if not is_county_in_state(code, state):
+            raise ValueError(f"Unknown county for {STATE_NAMES[state]}: {county}")
+    zip_text = None
+    if zip_code:
+        zip_text = str(zip_code).strip()
+        if not re.fullmatch(r"\d{5}", zip_text):
+            raise ValueError("ZIP code must be 5 digits")
+    return code, zip_text
 
 
 def _member_index(household: Household, who: str) -> int:
@@ -100,7 +126,11 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     if event_type == "having_baby":
         return NewChild(count=int(params.get("numBabies", 1)))
     if event_type == "moving_states":
-        return Move(new_state=str(params.get("newState", "TX")).upper())
+        new_state = str(params.get("newState", "TX")).upper()
+        if new_state not in STATE_NAMES:
+            raise ValueError(f"Unknown state: {new_state}")
+        county, zip_code = _location(new_state, params.get("newCounty"), params.get("newZipCode"))
+        return Move(new_state=new_state, new_county=county, new_zip_code=zip_code)
     if event_type == "getting_married":
         spouse_esi = bool(params.get("spouseHasESI", False))
         return Marriage(

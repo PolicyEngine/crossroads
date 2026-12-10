@@ -9,6 +9,9 @@ from __future__ import annotations
 # Rules year the frontend models.
 YEAR = 2026
 
+# Tax years the site offers (frontend/src/lib/states.ts mirrors this).
+TAX_YEARS = (2025, 2026, 2027)
+
 # policyengine-us main at the merge of the state unemployment insurance batch
 # (PRs #12084-#12141). PyPI is behind it (2.201.4 on 2026-12-10); switch to
 # the PyPI release once a version at or above POLICYENGINE_US_VERSION is out.
@@ -45,5 +48,6 @@ UI_PENDING_STATES = ("CT", "DE", "HI", "MT", "NV", "WV")
 UI_SUPPORTED_STATES = tuple(s for s in ALL_STATES if s not in UI_PENDING_STATES)
 
 # Tax years with every supported state's UI rules in the pinned model. Before
-# 2026, 13 states' benefit formulas aren't parameterized and pay $0.
-UI_YEARS = (2026,)
+# 2026, 13 states' benefit formulas aren't parameterized and pay $0. For 2027
+# the model carries forward the latest published maximums.
+UI_YEARS = (2026, 2027)

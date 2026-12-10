@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { Household, LifeEventType, LIFE_EVENTS, US_STATES, SelectedEvent } from '@/types';
 import { getAvailableEvents, isMarried } from '@/lib/events';
+import { LA_COUNTY, onlyCounty } from '@/lib/counties';
+import CountyPicker from './CountyPicker';
 
 interface ChangeWizardProps {
   household: Household;
@@ -75,6 +77,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
   // moving_states
   const [newState, setNewState] = useState('');
+  const [newCounty, setNewCounty] = useState('');
+  const [newZip, setNewZip] = useState('');
 
   // changing_income
   const [newIncome, setNewIncome] = useState(String(household.income));
@@ -93,7 +97,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   const jobPay = jobWho === 'spouse' ? household.spouseIncome ?? 0 : household.income;
   const jobHasESI = jobWho === 'spouse' ? household.spouseHasESI : household.hasESI;
 
-  const events = getAvailableEvents(household);
+  // Each change type once: links key a change's settings by its type.
+  const events = getAvailableEvents(household).filter((e) => !queued.some((q) => q.type === e.type));
 
   function resetEventFields() {
     setNumBabies(1);
@@ -103,6 +108,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setSpouseChildAges([]);
     setChildrenKeeping(household.childAges.length);
     setNewState('');
+    setNewCounty('');
+    setNewZip('');
     setNewIncome(String(household.income));
     setNewSpouseIncome(String(household.spouseIncome ?? 0));
     setJobWho(defaultWho);
@@ -137,8 +144,11 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         };
       case 'divorce':
         return { childrenKeeping };
-      case 'moving_states':
-        return { newState };
+      case 'moving_states': {
+        const params: Record<string, unknown> = { newState, newCounty };
+        if (newCounty === LA_COUNTY && newZip.length === 5) params.newZipCode = newZip;
+        return params;
+      }
       case 'changing_income': {
         const params: Record<string, unknown> = {
           newIncome: parseInt(newIncome, 10) || 0,
@@ -176,7 +186,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         return changedSelf || changedSpouse;
       }
       case 'moving_states':
-        return newState !== '' && newState !== household.state;
+        return newState !== '' && newState !== household.state && newCounty !== '';
       case 'getting_married':
         return spouseAge !== '' && parseInt(spouseAge, 10) >= 18;
       case 'losing_employment': {
@@ -456,8 +466,13 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                 <div className="max-w-sm">
                   <FieldLabel>New state</FieldLabel>
                   <select
+                    aria-label="New state"
                     value={newState}
-                    onChange={(e) => setNewState(e.target.value)}
+                    onChange={(e) => {
+                      setNewState(e.target.value);
+                      setNewCounty(onlyCounty(e.target.value));
+                      setNewZip('');
+                    }}
                     autoFocus
                     className={inputClass()}
                   >
@@ -466,6 +481,19 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       <option key={s.code} value={s.code}>{s.name}</option>
                     ))}
                   </select>
+                  <div className="mt-4 flex flex-col gap-4">
+                    <CountyPicker
+                      id="move"
+                      state={newState}
+                      county={newCounty}
+                      zip={newZip}
+                      onCountyChange={(c) => {
+                        setNewCounty(c);
+                        setNewZip('');
+                      }}
+                      onZipChange={setNewZip}
+                    />
+                  </div>
                 </div>
               )}
 

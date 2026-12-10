@@ -62,8 +62,8 @@ class Household:
     state: str
     members: list[Person] = field(default_factory=list)
     year: int = YEAR
-    county: str | None = None  # County name for ACA SLCSP lookups
-    zip_code: str | None = None  # ZIP code for more precise geographic targeting
+    county: str | None = None  # County name or policyengine-us code; sets the ACA rating area
+    zip_code: str | None = None  # Splits Los Angeles County's two rating areas
 
     def __post_init__(self):
         """Validate and set up the household."""

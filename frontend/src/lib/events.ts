@@ -30,7 +30,7 @@ export function getAvailableEvents(h: Household): AvailableEvent[] {
       return { ...e, unavailable: `Unemployment insurance for ${name} is not modeled yet` };
     }
     if (e.type === 'losing_employment' && !UI_YEARS.includes(h.year)) {
-      return { ...e, unavailable: `Unemployment insurance is modeled for the ${UI_YEARS.join(', ')} tax year only` };
+      return { ...e, unavailable: `Unemployment insurance is modeled for the ${UI_YEARS.join(' and ')} tax years only` };
     }
     return e;
   });

@@ -1,5 +1,9 @@
 export interface Household {
   state: string;
+  /** policyengine-us county code, e.g. LOS_ANGELES_COUNTY_CA. */
+  county?: string;
+  /** Only asked in Los Angeles County, which has two rating areas. */
+  zipCode?: string;
   filingStatus: 'single' | 'married_jointly' | 'married_separately' | 'head_of_household';
   income: number;
   spouseIncome: number;
