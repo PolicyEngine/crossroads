@@ -1,336 +1,117 @@
-"""Modal app for Crossroads simulations - faster serverless compute."""
+"""Modal web endpoint for Crossroads.
 
-import hashlib
-import json
+Deploy (prints the URL to set as CROSSROADS_API_URL in Vercel):
+
+    modal deploy modal_app.py
+
+Endpoints:
+    GET  /health    -> {"status": "ok", "policyengineUs": ..., "policyengineUsSha": ...}
+    POST /simulate  -> before/after comparison (crossroads.service.simulate)
+    POST /cliff     -> net income across the head's earnings (crossroads.service.cliff)
+
+Cold starts restore a memory snapshot taken after the policyengine-us system
+is built and warmed. Requests are not logged or stored; repeat requests are
+answered from a small in-memory cache that lives as long as the container.
+"""
+
 import modal
+
+# Exact pins: keep in sync with crossroads/config.py and pyproject.toml
+# (tests/test_config.py checks).
+POLICYENGINE_US_SHA = "3b0a0bb9d67c450f5ef3325524b7e6b57ae54949"
+POLICYENGINE_US_PIN = (
+    "policyengine-us @ git+https://github.com/PolicyEngine/policyengine-us"
+    f"@{POLICYENGINE_US_SHA}"
+)
+POLICYENGINE_CORE_PIN = "policyengine-core==3.40.0"
 
 app = modal.App("crossroads-api")
 
 image = (
-    modal.Image.debian_slim(python_version="3.11")
-    .pip_install("policyengine-us>=1.0.0", "fastapi")
-    .add_local_dir("crossroads", "/root/crossroads")
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git")
+    .pip_install(POLICYENGINE_US_PIN, POLICYENGINE_CORE_PIN, "fastapi[standard]")
+    .add_local_python_source("crossroads")
 )
 
-# Persistent cache for simulation results (survives container restarts)
-cache = modal.Dict.from_name("crossroads-cache", create_if_missing=True)
+WARMUP_REQUEST = {
+    "household": {"state": "CA", "filingStatus": "married_jointly", "age": 35, "spouseAge": 35,
+                  "income": 40_000, "spouseIncome": 20_000, "childAges": [4], "year": 2026},
+    "lifeEvents": [{"type": "losing_employment", "params": {"who": "you", "weeksOut": 13}}],
+}
+CACHE_SIZE = 256
 
 
-def get_cache_key(data: dict) -> str:
-    """Generate a cache key from the request data."""
-    # Normalize and hash the request
-    normalized = json.dumps(data, sort_keys=True)
-    return hashlib.md5(normalized.encode()).hexdigest()
-
-
-@app.function(
+@app.cls(
     image=image,
-    min_containers=1,
+    cpu=2,
+    memory=4096,
+    enable_memory_snapshot=True,
+    scaledown_window=15 * 60,
     timeout=300,
-    memory=2048,
+    startup_timeout=15 * 60,
+    max_containers=10,
 )
-@modal.fastapi_endpoint(method="POST", docs=True)
-def simulate(data: dict) -> dict:
-    """Run a life event simulation."""
-    import sys
-    sys.path.insert(0, "/root")
+class CrossroadsApi:
+    @modal.enter(snap=True)
+    def load(self):
+        from crossroads import service
+        from crossroads.simulation import get_system
 
-    from crossroads.compare import compare, compare_multiple
-    from crossroads.events import (
-        ChildAgingOut,
-        Divorce,
-        JobChange,
-        LosingESI,
-        Marriage,
-        MedicareTransition,
-        Move,
-        NewChild,
-        Pregnancy,
-        Retirement,
-        Unemployment,
-    )
-    from crossroads.events.base import LifeEvent
-    from dataclasses import dataclass
-    from typing import Optional
+        get_system()
+        service.simulate(WARMUP_REQUEST)
+        service.cliff({"household": WARMUP_REQUEST["household"], "numPoints": 5})
 
-    @dataclass
-    class IncomeChange(LifeEvent):
-        """Income change event that can modify both head and spouse incomes."""
-        new_head_income: Optional[float] = None
-        new_spouse_income: Optional[float] = None
+    @modal.asgi_app()
+    def web(self):
+        import json
+        from collections import OrderedDict
 
-        @property
-        def name(self) -> str:
-            return "Income Change"
+        from fastapi import FastAPI
+        from fastapi.middleware.cors import CORSMiddleware
+        from fastapi.responses import JSONResponse
 
-        @property
-        def description(self) -> str:
-            parts = []
-            if self.new_head_income is not None:
-                parts.append(f"Your income: ${self.new_head_income:,.0f}")
-            if self.new_spouse_income is not None:
-                parts.append(f"Spouse income: ${self.new_spouse_income:,.0f}")
-            return "Changing " + " and ".join(parts) if parts else "Income change"
+        from crossroads import service
+        from crossroads.config import POLICYENGINE_US_VERSION
 
-        def apply(self, household):
-            new_household = household.copy()
-            if self.new_head_income is not None and len(new_household.members) > 0:
-                new_household.members[0].employment_income = self.new_head_income
-            if self.new_spouse_income is not None and len(new_household.members) > 1:
-                new_household.members[1].employment_income = self.new_spouse_income
-            return new_household
-
-        def validate(self, household):
-            errors = []
-            if self.new_head_income is not None and self.new_head_income < 0:
-                errors.append("Head income cannot be negative")
-            if self.new_spouse_income is not None and self.new_spouse_income < 0:
-                errors.append("Spouse income cannot be negative")
-            return errors
-    from crossroads.household import Household, Person
-    from crossroads.metadata import get_category, get_label, get_priority
-
-    def create_household_from_request(data: dict) -> Household:
-        """Convert frontend household format to backend Household."""
-        members = []
-
-        head = Person(
-            age=data.get("age", 30),
-            employment_income=data.get("income", 0),
-            is_tax_unit_head=True,
-            has_esi=data.get("hasESI", False),
+        api = FastAPI(title="Crossroads", docs_url=None, redoc_url=None)
+        api.add_middleware(
+            CORSMiddleware,
+            allow_origins=["*"],
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["*"],
         )
-        members.append(head)
+        cache: OrderedDict = OrderedDict()
 
-        filing_status = data.get("filingStatus", "single")
-        if filing_status in ("married_jointly", "married_separately"):
-            spouse = Person(
-                age=data.get("spouseAge", data.get("age", 30)),
-                employment_income=data.get("spouseIncome", 0),
-                is_tax_unit_spouse=True,
-                has_esi=data.get("spouseHasESI", False),
-            )
-            members.append(spouse)
+        def cached(kind, handler, payload):
+            key = json.dumps([kind, service.RESPONSE_VERSION, POLICYENGINE_US_VERSION, payload],
+                             sort_keys=True)
+            if key in cache:
+                cache.move_to_end(key)
+                return cache[key]
+            result = handler(payload)
+            if "error" not in result:
+                cache[key] = result
+                if len(cache) > CACHE_SIZE:
+                    cache.popitem(last=False)
+            return result
 
-        for age in data.get("childAges", []):
-            members.append(Person(age=age))
+        def respond(result):
+            return JSONResponse(result, status_code=400 if "error" in result else 200)
 
-        return Household(
-            state=data.get("state", "CA"),
-            members=members,
-            year=data.get("year", 2026),
-        )
+        @api.get("/health")
+        def health():
+            return {"status": "ok", "policyengineUs": POLICYENGINE_US_VERSION,
+                    "policyengineUsSha": POLICYENGINE_US_SHA}
 
-    def create_event_from_request(event_type: str, params: dict, household: Household):
-        """Convert frontend event type to backend LifeEvent."""
-        event_map = {
-            "having_baby": lambda: NewChild(),
-            "moving_states": lambda: Move(new_state=params.get("newState", "TX")),
-            "getting_married": lambda: Marriage(
-                spouse_age=params.get("spouseAge", 30),
-                spouse_employment_income=params.get("spouseIncome", 0),
-                spouse_children=[Person(age=age) for age in params.get("spouseChildAges", [])],
-                spouse_has_esi=params.get("spouseHasESI", False),
-            ),
-            "changing_income": lambda: IncomeChange(
-                new_head_income=params.get("newIncome"),
-                new_spouse_income=params.get("newSpouseIncome"),
-            ),
-            "retiring": lambda: Retirement(),
-            "divorce": lambda: Divorce(),
-            "pregnancy": lambda: Pregnancy(),
-            "unemployment": lambda: Unemployment(
-                unemployment_compensation=params.get("unemploymentBenefits", 15000)
-            ),
-            "medicare_transition": lambda: MedicareTransition(),
-            "child_aging_out": lambda: ChildAgingOut(),
-            "losing_esi": lambda: LosingESI(),
-        }
+        # async: runs on the main thread, whose stack fits the deep benefit
+        # chains (see crossroads.simulation); one request per container.
+        @api.post("/simulate")
+        async def simulate(payload: dict):
+            return respond(cached("simulate", service.simulate, payload))
 
-        if event_type not in event_map:
-            raise ValueError(f"Unknown event type: {event_type}")
+        @api.post("/cliff")
+        async def cliff(payload: dict):
+            return respond(cached("cliff", service.cliff, payload))
 
-        return event_map[event_type]()
-
-    def format_result_for_frontend(result) -> dict:
-        """Convert ComparisonResult to frontend-expected format."""
-        metrics = []
-        for var_name, change in result.changes.items():
-            if var_name == "household_net_income":
-                continue
-            metrics.append({
-                "name": var_name,
-                "label": get_label(var_name),
-                "before": change.before,
-                "after": change.after,
-                "category": get_category(var_name),
-                "priority": get_priority(var_name),
-            })
-
-        total_tax_before = sum(
-            c.before for name, c in result.changes.items() if get_category(name) == "tax"
-        )
-        total_tax_after = sum(
-            c.after for name, c in result.changes.items() if get_category(name) == "tax"
-        )
-        total_benefits_before = sum(
-            c.before for name, c in result.changes.items()
-            if get_category(name) in ("benefit", "credit")
-        )
-        total_benefits_after = sum(
-            c.after for name, c in result.changes.items()
-            if get_category(name) in ("benefit", "credit")
-        )
-
-        response = {
-            "before": {
-                "netIncome": result.net_income_before,
-                "totalTax": total_tax_before,
-                "totalBenefits": total_benefits_before,
-                "metrics": metrics,
-            },
-            "after": {
-                "netIncome": result.net_income_after,
-                "totalTax": total_tax_after,
-                "totalBenefits": total_benefits_after,
-                "metrics": [{**m, "before": m["after"]} for m in metrics],
-            },
-            "diff": {
-                "netIncome": result.net_income_change,
-                "totalTax": total_tax_after - total_tax_before,
-                "totalBenefits": total_benefits_after - total_benefits_before,
-            },
-            "event": {
-                "name": result.event.name,
-                "description": result.event.description,
-            },
-        }
-
-        # Add healthcare coverage info if available
-        if result.healthcare_before:
-            response["healthcareBefore"] = result.healthcare_before.to_dict()
-        if result.healthcare_after:
-            response["healthcareAfter"] = result.healthcare_after.to_dict()
-
-        return response
-
-    try:
-        # Check cache first
-        cache_key = get_cache_key(data)
-        try:
-            cached = cache[cache_key]
-            if cached:
-                return cached
-        except KeyError:
-            pass  # Not in cache
-
-        # Run simulation
-        household = create_household_from_request(data.get("household", {}))
-
-        # Support both single event and multiple events
-        life_events = data.get("lifeEvents", [])
-        single_event = data.get("lifeEvent")
-
-        if life_events:
-            # Multiple events mode
-            events = []
-            current_household = household
-            for evt in life_events:
-                event = create_event_from_request(
-                    evt.get("type"),
-                    evt.get("params", {}),
-                    current_household,
-                )
-                events.append(event)
-                current_household = event.apply(current_household)
-            result = compare_multiple(household, events)
-        elif single_event:
-            # Single event mode (backwards compatible)
-            event = create_event_from_request(
-                single_event.get("type"),
-                single_event.get("params", {}),
-                household,
-            )
-            result = compare(household, event)
-        else:
-            raise ValueError("No life event provided")
-
-        response = format_result_for_frontend(result)
-
-        # Cache the result
-        try:
-            cache[cache_key] = response
-        except Exception:
-            pass  # Don't fail if caching fails
-
-        return response
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        return {"error": f"Simulation failed: {str(e)}"}
-
-
-@app.function(
-    image=image,
-    timeout=300,
-    memory=2048,
-)
-@modal.fastapi_endpoint(method="POST", docs=True)
-def cliff(data: dict) -> dict:
-    """Calculate benefit cliffs across income levels using PolicyEngine."""
-    import sys
-    sys.path.insert(0, "/root")
-
-    from crossroads.compare import calculate_cliff_analysis
-    from crossroads.household import Household, Person
-
-    def create_hh(data: dict) -> Household:
-        members = []
-        head = Person(
-            age=data.get("age", 30),
-            employment_income=data.get("income", 0),
-            is_tax_unit_head=True,
-            has_esi=data.get("hasESI", False),
-        )
-        members.append(head)
-        filing_status = data.get("filingStatus", "single")
-        if filing_status in ("married_jointly", "married_separately"):
-            spouse = Person(
-                age=data.get("spouseAge", data.get("age", 30)),
-                employment_income=data.get("spouseIncome", 0),
-                is_tax_unit_spouse=True,
-                has_esi=data.get("spouseHasESI", False),
-            )
-            members.append(spouse)
-        for age in data.get("childAges", []):
-            members.append(Person(age=age))
-        return Household(
-            state=data.get("state", "CA"),
-            members=members,
-            year=data.get("year", 2026),
-        )
-
-    try:
-        household = create_hh(data.get("household", {}))
-        income_min = data.get("incomeMin", 0)
-        income_max = data.get("incomeMax", 150000)
-        num_points = min(data.get("numPoints", 30), 50)
-        results = calculate_cliff_analysis(
-            household,
-            income_min=income_min,
-            income_max=income_max,
-            num_points=num_points,
-        )
-        current_income = household.members[0].employment_income if household.members else 0
-        return {"data": results, "currentIncome": current_income}
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        return {"error": f"Cliff analysis failed: {str(e)}"}
-
-
-@app.function(image=image)
-@modal.fastapi_endpoint(method="GET", docs=True)
-def health() -> dict:
-    """Health check endpoint."""
-    return {"status": "ok"}
+        return api

@@ -1,0 +1,268 @@
+"""Request handling shared by the Modal endpoints and the Flask app.
+
+The frontend sends a household (its own field names) and one or more life
+events; simulate() returns the before/after comparison, cliff() the net
+income curve across the head's earnings.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .compare import calculate_cliff_analysis, compare_multiple
+from .config import POLICYENGINE_US_VERSION, STATE_NAMES, TAX_YEARS, YEAR
+from .counties import is_county_in_state
+from .events import (
+    ChildAgingOut,
+    Divorce,
+    ESILossType,
+    IncomeChange,
+    LosingEmployment,
+    LosingESI,
+    Marriage,
+    MedicareTransition,
+    Move,
+    NewChild,
+    Pregnancy,
+    Retirement,
+    Unemployment,
+)
+from .events.base import LifeEvent
+from .household import Household, Person, county_code
+from .metadata import IN_NET_CATEGORIES, ROWS
+
+# Bump when the response shape changes, so cached responses aren't reused.
+RESPONSE_VERSION = 3
+
+MAX_CHILDREN = 10
+MAX_INCOME = 10_000_000
+MAX_EVENTS = 5
+
+
+def _number(data: dict, key: str, default: float, low: float, high: float) -> float:
+    value = data.get(key, default)
+    value = default if value is None else float(value)
+    if not low <= value <= high:
+        raise ValueError(f"{key} must be between {low:,.0f} and {high:,.0f}")
+    return value
+
+
+def create_household_from_request(data: dict) -> Household:
+    """Build a Household from the frontend's household fields."""
+    state = str(data.get("state", "CA")).upper()
+    if state not in STATE_NAMES:
+        raise ValueError(f"Unknown state: {state}")
+    year = int(data.get("year") or YEAR)
+    if year not in TAX_YEARS:
+        raise ValueError("Tax year must be " + _years_text())
+    county, zip_code = _location(state, data.get("county"), data.get("zipCode"))
+    head = Person(
+        age=int(_number(data, "age", 30, 15, 120)),
+        employment_income=_number(data, "income", 0, 0, MAX_INCOME),
+        is_tax_unit_head=True,
+        has_esi=bool(data.get("hasESI", False)),
+    )
+    members = [head]
+    if data.get("filingStatus", "single") in ("married_jointly", "married_separately"):
+        members.append(Person(
+            age=int(_number(data, "spouseAge", head.age, 15, 120)),
+            employment_income=_number(data, "spouseIncome", 0, 0, MAX_INCOME),
+            is_tax_unit_spouse=True,
+            has_esi=bool(data.get("spouseHasESI", False)),
+        ))
+    child_ages = list(data.get("childAges") or [])
+    if len(child_ages) > MAX_CHILDREN:
+        raise ValueError(f"At most {MAX_CHILDREN} children")
+    # Children are on an adult's employer plan when one has employer coverage.
+    family_esi = any(m.has_esi for m in members)
+    for age in child_ages:
+        age = int(age)
+        if not 0 <= age <= 25:
+            raise ValueError("Child ages must be between 0 and 25")
+        members.append(Person(age=age, has_esi=family_esi))
+    return Household(state=state, members=members, year=year, county=county, zip_code=zip_code)
+
+
+def _years_text() -> str:
+    years = [str(y) for y in TAX_YEARS]
+    return ", ".join(years[:-1]) + " or " + years[-1]
+
+
+def _location(state: str, county: Any, zip_code: Any) -> tuple[str | None, str | None]:
+    """Validated county code and ZIP code. Without a county, policyengine-us
+    uses the state's first county for marketplace premiums."""
+    code = None
+    if county:
+        code = county_code(str(county), state)
+        if not is_county_in_state(code, state):
+            raise ValueError(f"Unknown county for {STATE_NAMES[state]}: {county}")
+    zip_text = None
+    if zip_code:
+        zip_text = str(zip_code).strip()
+        if not re.fullmatch(r"\d{5}", zip_text):
+            raise ValueError("ZIP code must be 5 digits")
+    return code, zip_text
+
+
+def _member_index(household: Household, who: str) -> int:
+    for i, m in enumerate(household.members):
+        if who == "spouse" and m.is_tax_unit_spouse:
+            return i
+        if who != "spouse" and m.is_tax_unit_head:
+            return i
+    raise ValueError("The household has no spouse" if who == "spouse" else "The household has no head")
+
+
+def _optional_float(params: dict, key: str) -> float | None:
+    value = params.get(key)
+    return None if value is None else float(value)
+
+
+def create_event_from_request(event_type: str, params: dict, household: Household) -> LifeEvent:
+    """Build a LifeEvent from a frontend event type and its parameters,
+    against the household as it stands when the event happens."""
+    params = params or {}
+    if event_type == "having_baby":
+        return NewChild(count=int(params.get("numBabies", 1)))
+    if event_type == "moving_states":
+        new_state = str(params.get("newState", "TX")).upper()
+        if new_state not in STATE_NAMES:
+            raise ValueError(f"Unknown state: {new_state}")
+        county, zip_code = _location(new_state, params.get("newCounty"), params.get("newZipCode"))
+        return Move(new_state=new_state, new_county=county, new_zip_code=zip_code)
+    if event_type == "getting_married":
+        spouse_esi = bool(params.get("spouseHasESI", False))
+        return Marriage(
+            spouse_age=int(params.get("spouseAge", 30)),
+            spouse_employment_income=float(params.get("spouseIncome", 0)),
+            spouse_children=[Person(age=int(a), has_esi=spouse_esi)
+                             for a in params.get("spouseChildAges", [])],
+            spouse_has_esi=spouse_esi,
+        )
+    if event_type == "changing_income":
+        return IncomeChange(
+            new_head_income=_optional_float(params, "newIncome"),
+            new_spouse_income=_optional_float(params, "newSpouseIncome"),
+        )
+    if event_type == "losing_employment":
+        quarters = params.get("quarterlyWages")
+        weeks_worked = params.get("weeksWorked")
+        return LosingEmployment(
+            member_index=_member_index(household, str(params.get("who", "you"))),
+            weeks_out_of_work=int(params.get("weeksOut", 13)),
+            quarterly_wages=None if quarters is None else [float(q) for q in quarters],
+            weeks_worked=None if weeks_worked is None else int(weeks_worked),
+            hours_per_week=float(params.get("hoursPerWeek", 40)),
+            part_time_weekly_earnings=float(params.get("partTimeWeeklyEarnings", 0)),
+            part_time_weekly_hours=float(params.get("partTimeWeeklyHours", 0)),
+            claim_month=int(params.get("claimMonth", 12)),
+        )
+    if event_type == "losing_esi":
+        has_spouse = any(m.is_tax_unit_spouse for m in household.members)
+        return LosingESI(who=ESILossType.BOTH if has_spouse else ESILossType.HEAD)
+    if event_type == "divorce":
+        children = [i for i, m in enumerate(household.members)
+                    if not (m.is_tax_unit_head or m.is_tax_unit_spouse)]
+        keeping = int(params.get("childrenKeeping", len(children)))
+        if not 0 <= keeping <= len(children):
+            raise ValueError("childrenKeeping must be between 0 and the number of children")
+        return Divorce(children_leave_with_spouse=children[keeping:] or None)
+    if event_type == "retiring":
+        return Retirement()
+    if event_type == "pregnancy":
+        return Pregnancy()
+    if event_type == "unemployment":
+        return Unemployment(unemployment_compensation=float(params.get("unemploymentBenefits", 15000)))
+    if event_type == "medicare_transition":
+        return MedicareTransition()
+    if event_type == "child_aging_out":
+        return ChildAgingOut()
+    raise ValueError(f"Unknown event type: {event_type}")
+
+
+def _events_from_request(data: dict, household: Household) -> list[LifeEvent]:
+    raw = data.get("lifeEvents") or ([data["lifeEvent"]] if data.get("lifeEvent") else [])
+    if not raw:
+        raise ValueError("No life event provided")
+    if len(raw) > MAX_EVENTS:
+        raise ValueError(f"At most {MAX_EVENTS} life events")
+    events = []
+    current = household
+    for i, evt in enumerate(raw):
+        event = create_event_from_request(evt.get("type"), evt.get("params", {}), current)
+        errors = event.validate(current)
+        if errors:
+            prefix = f"Change {i + 1} ({event.name}): " if len(raw) > 1 else ""
+            raise ValueError(prefix + "; ".join(errors))
+        events.append(event)
+        current = event.apply(current)
+    return events
+
+
+def _totals(summary: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in summary.items() if k != "rows"}
+
+
+def format_result_for_frontend(result, household: Household) -> dict[str, Any]:
+    """The comparison in the shape the frontend reads."""
+    before, after = result.before, result.after
+    metrics = [
+        {
+            "name": name,
+            "label": label,
+            "category": category,
+            "priority": priority,
+            "inNet": category in IN_NET_CATEGORIES,
+            "before": before["rows"][name],
+            "after": after["rows"][name],
+        }
+        for name, label, category, priority in ROWS
+    ]
+    return {
+        "before": _totals(before),
+        "after": _totals(after),
+        "diff": {
+            "netIncome": round(after["netIncome"] - before["netIncome"], 2),
+            "netIncomeBeforeHealth": round(after["netIncomeBeforeHealth"] - before["netIncomeBeforeHealth"], 2),
+            "totalTax": round(after["totalTax"] - before["totalTax"], 2),
+            "totalBenefits": round(after["totalBenefits"] - before["totalBenefits"], 2),
+            "netPremiums": round(after["healthPremiums"]["netPremiums"]
+                                 - before["healthPremiums"]["netPremiums"], 2),
+        },
+        "metrics": metrics,
+        "unemployment": result.unemployment,
+        "event": {"name": result.event.name, "description": result.event.description},
+        "model": {"policyengineUs": POLICYENGINE_US_VERSION, "year": household.year},
+    }
+
+
+def simulate(data: dict) -> dict[str, Any]:
+    """Handle a /simulate request. Errors come back as {"error": message}."""
+    try:
+        household = create_household_from_request(data.get("household", {}))
+        events = _events_from_request(data, household)
+        result = compare_multiple(household, events)
+        return format_result_for_frontend(result, household)
+    except (ValueError, TypeError, KeyError) as e:
+        return {"error": str(e)}
+
+
+def cliff(data: dict) -> dict[str, Any]:
+    """Handle a /cliff request."""
+    try:
+        household = create_household_from_request(data.get("household", {}))
+        income_min = int(_number(data, "incomeMin", 0, 0, MAX_INCOME))
+        income_max = int(_number(data, "incomeMax", 150_000, 1, MAX_INCOME))
+        if income_max <= income_min:
+            raise ValueError("incomeMax must be above incomeMin")
+        num_points = int(min(max(int(data.get("numPoints", 30)), 2), 101))
+        results = calculate_cliff_analysis(household, income_min, income_max, num_points)
+        head = next(m for m in household.members if m.is_tax_unit_head)
+        return {
+            "data": results,
+            "currentIncome": head.employment_income,
+            "model": {"policyengineUs": POLICYENGINE_US_VERSION, "year": household.year},
+        }
+    except (ValueError, TypeError, KeyError) as e:
+        return {"error": str(e)}

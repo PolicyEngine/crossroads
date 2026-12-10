@@ -42,17 +42,31 @@ class LosingESI(LifeEvent):
             return "Spouse losing employer-sponsored health insurance"
         return "Both losing employer-sponsored health insurance"
 
-    def apply(self, household: Household) -> Household:
-        """
-        Apply loss of ESI to the household.
+    def _affected(self, household: Household) -> list[int]:
+        """Indexes of the members whose employer coverage ends."""
+        adults = [
+            i for i, m in enumerate(household.members)
+            if (self.who in (ESILossType.HEAD, ESILossType.BOTH) and m.is_tax_unit_head)
+            or (self.who in (ESILossType.SPOUSE, ESILossType.BOTH) and m.is_tax_unit_spouse)
+        ]
+        return adults
 
-        Note: ESI status is tracked externally. This event returns
-        the same household but signals to the API layer that ESI
-        status should change in the simulation.
+    def apply(self, household: Household) -> Household:
+        """End employer coverage for the head, the spouse or both.
+
+        Children are on an adult's employer plan; they lose it when no adult
+        in the household keeps employer coverage.
         """
-        # The actual ESI flag handling happens in the API layer
-        # when constructing the PolicyEngine situation
-        return household.copy()
+        new_household = household.copy()
+        for i in self._affected(new_household):
+            new_household.members[i].has_esi = False
+        adults_covered = any(
+            m.has_esi for m in new_household.members if m.is_tax_unit_head or m.is_tax_unit_spouse
+        )
+        if not adults_covered:
+            for m in new_household.members:
+                m.has_esi = False
+        return new_household
 
     def validate(self, household: Household) -> list[str]:
         """Validate that the event can be applied."""
@@ -62,4 +76,7 @@ class LosingESI(LifeEvent):
             spouses = [m for m in household.members if m.is_tax_unit_spouse]
             if not spouses:
                 errors.append("Cannot lose spouse ESI without a spouse in the household")
+                return errors
+        if not any(household.members[i].has_esi for i in self._affected(household)):
+            errors.append("No one losing coverage has employer-sponsored insurance")
         return errors

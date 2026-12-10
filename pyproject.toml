@@ -20,8 +20,11 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
+# Exact pins: keep in sync with crossroads/config.py and modal_app.py
+# (tests/test_config.py checks).
 dependencies = [
-    "policyengine-us>=1.0.0",
+    "policyengine-us @ git+https://github.com/PolicyEngine/policyengine-us@3b0a0bb9d67c450f5ef3325524b7e6b57ae54949",
+    "policyengine-core==3.40.0",
     "flask>=3.0.0",
     "flask-cors>=4.0.0",
     "gunicorn>=21.0.0",
@@ -33,6 +36,7 @@ dev = [
     "pytest-cov>=4.0.0",
     "black>=23.0.0",
     "isort>=5.12.0",
+    "modal>=1.0",
 ]
 
 [project.urls]

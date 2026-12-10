@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { SimulationResult, BenefitMetric, HealthcareCoverage, Household } from '@/types';
+import { BenefitMetric, Household, PersonCoverage, SimulationResult } from '@/types';
+import { citation, coverageName, formatChange, formatCurrency, noPremiumCoverage } from '@/lib/format';
 import CliffChart from './CliffChart';
+import UnemploymentPanel from './UnemploymentPanel';
 import {
   BarChart,
   Bar,
@@ -18,54 +20,33 @@ import {
 interface ResultsViewProps {
   result: SimulationResult;
   household: Household;
+  /** State after the changes (differs from the household's after a move). */
+  afterState: string;
+  shareUrl: string | null;
   onTryAnother: () => void;
   onReset: () => void;
 }
 
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
+// Taxes and health premiums lower net income; the other in-net rows raise it.
+const isCost = (m: BenefitMetric) => m.category === 'tax' || m.category === 'health';
+const signed = (m: BenefitMetric, value: number) => (isCost(m) ? -value : value);
 
-function formatChange(value: number): string {
-  const prefix = value >= 0 ? '+' : '';
-  return prefix + formatCurrency(value);
-}
-
-// Tooltips explaining what each program does
-const PROGRAM_TOOLTIPS: Record<string, string> = {
-  // Tax credits
-  ctc: "Reduces your federal income tax. Up to $2,000 per qualifying child.",
-  earned_income_tax_credit: "Reduces your federal income tax based on earned income. Can result in a refund.",
-  cdcc: "Reduces your federal income tax for childcare expenses while you work.",
-  premium_tax_credit: "Reduces the cost of health insurance purchased through the ACA marketplace.",
-  savers_credit: "Reduces your federal income tax for retirement savings contributions.",
-  american_opportunity_credit: "Reduces your federal income tax for college education expenses.",
-  lifetime_learning_credit: "Reduces your federal income tax for education and training expenses.",
-  // State credits
-  state_eitc: "State-level credit that reduces your state income tax, similar to federal EITC.",
-  state_ctc: "State-level credit that reduces your state income tax for qualifying children.",
-  ca_eitc: "California's earned income credit - reduces CA state tax.",
-  ca_yctc: "California credit for families with young children under age 6.",
-  ny_eitc: "New York's earned income credit - reduces NY state tax.",
-  ny_ctc: "New York's child tax credit - reduces NY state tax.",
-  // Benefits
-  snap: "Monthly benefit for purchasing food (formerly food stamps).",
-  wic: "Nutrition assistance for pregnant women, infants, and children under 5.",
-  tanf: "Temporary cash assistance for families with children.",
-  ssi: "Monthly cash assistance for aged, blind, or disabled individuals with limited income.",
-  medicaid: "Free or low-cost health coverage for eligible low-income individuals.",
-  chip: "Low-cost health coverage for children in families with income too high for Medicaid.",
-  spm_unit_capped_housing_subsidy: "Reduces your housing costs through subsidized rent.",
-  ccdf: "Helps pay for childcare so you can work or attend training.",
-  // Taxes
-  income_tax: "Federal tax on your taxable income after deductions and credits.",
-  state_income_tax: "State tax on your income, varies by state.",
-  employee_payroll_tax: "Social Security and Medicare taxes (FICA) withheld from wages.",
-  self_employment_tax: "Social Security and Medicare taxes for self-employed individuals.",
+// Tooltips explaining what each row covers
+const ROW_TOOLTIPS: Record<string, string> = {
+  total_unemployment_compensation: 'State unemployment insurance for the weeks out of work.',
+  snap: 'Monthly benefit for buying food.',
+  wic: 'Nutrition assistance for pregnant and postpartum people, infants and children under 5.',
+  tanf: 'Temporary cash assistance for families with children.',
+  ssi: 'Monthly cash assistance for people who are aged, blind or disabled with limited income and assets.',
+  income_tax: 'Federal income tax after all federal credits except the premium tax credit; negative when refundable credits exceed tax.',
+  state_income_tax: 'State income tax after state credits; negative when refundable credits exceed tax.',
+  employee_payroll_tax: 'Social Security and Medicare taxes withheld from wages.',
+  health_premiums: 'Benchmark marketplace premiums, less the premium tax credit and any state premium help.',
+  eitc: 'Refundable federal credit for workers with low and moderate earnings.',
+  ctc: 'Federal credit for each qualifying child, partly refundable.',
+  other_income: 'Market income other than the rows above.',
+  other_benefits: 'Benefits counted in net income other than the rows above.',
+  other_taxes: 'Taxes other than the rows above, such as local income taxes, net of their credits.',
 };
 
 interface SummaryCardProps {
@@ -73,394 +54,233 @@ interface SummaryCardProps {
   before: number;
   after: number;
   inverse?: boolean;
-  icon: React.ReactNode;
 }
 
-function SummaryCard({ title, before, after, inverse = false, icon }: SummaryCardProps) {
+function SummaryCard({ title, before, after, inverse = false }: SummaryCardProps) {
   const diff = after - before;
-  const isPositive = inverse ? diff < 0 : diff > 0;
-  const isNegative = inverse ? diff > 0 : diff < 0;
-
+  const isPositive = inverse ? diff < -0.5 : diff > 0.5;
+  const isNegative = inverse ? diff > 0.5 : diff < -0.5;
   return (
     <div className="card p-5">
-      <div className="flex items-center gap-3 mb-3">
-        <div className="w-10 h-10 rounded-xl bg-gray-50 flex items-center justify-center text-gray-400">
-          {icon}
-        </div>
-        <h3 className="text-sm font-medium text-gray-500">{title}</h3>
-      </div>
-      <div className="flex items-baseline gap-3">
-        <span className="text-2xl font-bold text-gray-900">
-          {formatCurrency(after)}
-        </span>
+      <h3 className="text-sm font-medium text-gray-500 mb-3">{title}</h3>
+      <div className="flex items-baseline gap-3 flex-wrap">
+        <span className="text-2xl font-bold text-gray-900 tabular-nums">{formatCurrency(after)}</span>
         <span
-          className={`text-sm font-semibold px-2 py-0.5 rounded-full ${
-            isPositive
-              ? 'bg-green-50 text-green-600'
-              : isNegative
-              ? 'bg-red-50 text-red-600'
-              : 'bg-gray-50 text-gray-500'
+          className={`text-sm font-semibold px-2 py-0.5 rounded-full tabular-nums ${
+            isPositive ? 'bg-green-50 text-green-600' : isNegative ? 'bg-red-50 text-red-600' : 'bg-gray-50 text-gray-500'
           }`}
         >
           {formatChange(diff)}
         </span>
       </div>
-      <p className="mt-1.5 text-sm text-gray-400">
-        was {formatCurrency(before)}
-      </p>
+      <p className="mt-1.5 text-sm text-gray-400 tabular-nums">was {formatCurrency(before)}</p>
     </div>
   );
 }
 
-function HealthcareCoverageCard({
+function CoverageCard({
   before,
   after,
+  state,
+  afterState,
+  hasCounty,
 }: {
-  before?: HealthcareCoverage;
-  after?: HealthcareCoverage;
+  before: PersonCoverage[];
+  after: PersonCoverage[];
+  state: string;
+  afterState: string;
+  hasCounty: boolean;
 }) {
-  if (!before && !after) return null;
-
-  const coverageTypes = ['ESI', 'Medicaid', 'CHIP', 'Marketplace'] as const;
-
-  // Check if anyone has any coverage after the event
-  const hasCoverage = coverageTypes.some(
-    (type) => (after?.summary[type]?.length || 0) > 0
-  );
-
-  if (!hasCoverage) return null;
-
-  const getCoverageLabel = (type: string) => {
-    switch (type) {
-      case 'ESI':
-        return 'Employer insurance';
-      case 'Marketplace':
-        return 'ACA marketplace';
-      default:
-        return type;
-    }
-  };
-
+  // People are matched by label: a change can add or remove people.
+  const labels = Array.from(new Set([...before.map((p) => p.label), ...after.map((p) => p.label)]));
+  const find = (list: PersonCoverage[], label: string) => list.find((p) => p.label === label);
   return (
-    <div className="card p-5">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
-          <svg className="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
-          </svg>
-        </div>
-        <h3 className="text-sm font-medium text-gray-900">Healthcare coverage after the change</h3>
+    <div className="card p-6">
+      <h3 className="text-base font-semibold text-gray-900 mb-4">Health coverage</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 text-left text-gray-600">
+              <th className="py-2 pr-4 font-medium">Person</th>
+              <th className="py-2 px-4 font-medium">Before</th>
+              <th className="py-2 pl-4 font-medium">After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {labels.map((label) => {
+              const b = find(before, label);
+              const a = find(after, label);
+              return (
+                <tr key={label} className="border-b border-gray-100">
+                  <td className="py-2 pr-4 text-gray-700">{label}</td>
+                  <td className="py-2 px-4">{b ? coverageName(b.coverage, state) : '—'}</td>
+                  <td className="py-2 pl-4">{a ? coverageName(a.coverage, afterState) : '—'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-
-      <div className="space-y-2">
-        {coverageTypes.map((type) => {
-          const afterPeople = after?.summary[type] || [];
-          const beforePeople = before?.summary[type] || [];
-
-          if (afterPeople.length === 0) return null;
-
-          // Find who was added to this coverage type
-          const added = afterPeople.filter(p => !beforePeople.includes(p));
-
-          return (
-            <div key={type} className="flex items-center gap-3 py-1.5 px-2 rounded-lg bg-gray-50">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#319795] shrink-0" />
-              <div className="flex-1 min-w-0">
-                <span className="text-sm font-medium text-gray-700">{getCoverageLabel(type)}</span>
-                <span className="text-gray-400 mx-2">·</span>
-                <span className="text-sm text-gray-600">
-                  {afterPeople.map((person, i) => (
-                    <span key={person}>
-                      {i > 0 && ', '}
-                      <span className={added.includes(person) ? 'text-green-600 font-medium' : ''}>
-                        {person}
-                        {added.includes(person) && ' (new)'}
-                      </span>
-                    </span>
-                  ))}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+      <div className="mt-3 space-y-1.5 text-xs text-gray-500">
+        <p>
+          Net income after health premiums counts no premium for {noPremiumCoverage(afterState)} coverage and the
+          benchmark silver-plan premium, less the premium tax credit and any state premium help, for a marketplace
+          plan. Medicaid and CHIP are not given a dollar value. Federal rules limit Medicaid premiums and cost
+          sharing (42 CFR 447.50–447.57); cost sharing is not modeled for any coverage.
+        </p>
+        {!hasCounty && (
+          <p>
+            No county was entered, so marketplace premiums use the model&apos;s default county for the state.
+          </p>
+        )}
+        <p>
+          Employer plan premiums are not modeled, and children are assumed to be on an adult&apos;s employer plan.
+          Coverage is assessed on income over the year; Medicaid, CHIP and marketplace rules look at monthly or
+          current income.
+        </p>
       </div>
     </div>
   );
 }
+
+const truncateLabel = (label: string, maxLength = 22) =>
+  label.length <= maxLength ? label : label.substring(0, maxLength - 1) + '…';
 
 function ComparisonChart({ metrics }: { metrics: BenefitMetric[] }) {
   const chartData = metrics
     .filter((m) => m.before !== 0 || m.after !== 0)
-    .map((m) => ({
-      name: m.label,
-      Before: m.category === 'tax' ? -m.before : m.before,
-      After: m.category === 'tax' ? -m.after : m.after,
-      category: m.category,
-    }));
-
-  if (chartData.length === 0) {
-    return (
-      <div className="card p-6">
-        <h3 className="text-base font-semibold text-gray-900 mb-4">
-          Before vs after
-        </h3>
-        <p className="text-gray-500 text-center py-8">No data to display</p>
-      </div>
-    );
-  }
-
-  // Truncate long labels for chart display
-  const truncateLabel = (label: string, maxLength: number = 18) => {
-    if (label.length <= maxLength) return label;
-    return label.substring(0, maxLength - 1) + '…';
-  };
-
+    .map((m) => ({ name: m.label, Before: signed(m, m.before), After: signed(m, m.after) }));
   return (
     <div className="card p-6">
-      <h3 className="text-base font-semibold text-gray-900 mb-4">
-        Before vs after
-      </h3>
-      <div style={{ height: Math.max(280, chartData.length * 40) }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={chartData}
-            layout="vertical"
-            margin={{ top: 5, right: 20, left: 20, bottom: 5 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-            <XAxis
-              type="number"
-              tickFormatter={(value) => `${value < 0 ? '-' : ''}$${Math.abs(value / 1000).toFixed(0)}k`}
-              tick={{ fontSize: 12, fill: '#6b7280' }}
-              axisLine={{ stroke: '#e5e7eb' }}
-            />
-            <YAxis
-              type="category"
-              dataKey="name"
-              width={130}
-              tick={{ fontSize: 11, fill: '#374151' }}
-              axisLine={{ stroke: '#e5e7eb' }}
-              tickFormatter={(value) => truncateLabel(value)}
-            />
-            <Tooltip
-              formatter={(value) => formatCurrency(Math.abs(value as number))}
-              contentStyle={{
-                backgroundColor: 'white',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
-              }}
-              labelStyle={{ color: '#374151', fontWeight: 500 }}
-            />
-            <Legend
-              wrapperStyle={{ paddingTop: '16px' }}
-              formatter={(value) => <span className="text-sm text-gray-600">{value}</span>}
-            />
-            <Bar dataKey="Before" fill="#9CA3AF" radius={[0, 4, 4, 0]} />
-            <Bar dataKey="After" fill="#319795" radius={[0, 4, 4, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      <h3 className="text-base font-semibold text-gray-900 mb-1">Before and after</h3>
+      <p className="text-xs text-gray-500 mb-4">Taxes and health premiums are shown as negative amounts.</p>
+      {chartData.length === 0 ? (
+        <p className="text-gray-500 text-center py-8">No amounts to show</p>
+      ) : (
+        <div style={{ height: Math.max(280, chartData.length * 40) }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} layout="vertical" margin={{ top: 5, right: 20, left: 20, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis
+                type="number"
+                tickFormatter={(value) => `${value < 0 ? '−' : ''}$${Math.abs(value / 1000).toFixed(0)}k`}
+                tick={{ fontSize: 12, fill: '#6b7280' }}
+                axisLine={{ stroke: '#e5e7eb' }}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                width={150}
+                tick={{ fontSize: 11, fill: '#374151' }}
+                axisLine={{ stroke: '#e5e7eb' }}
+                tickFormatter={(value) => truncateLabel(value)}
+              />
+              <Tooltip formatter={(value) => formatCurrency(value as number)} />
+              <Legend wrapperStyle={{ paddingTop: '16px' }} />
+              <Bar dataKey="Before" fill="#9CA3AF" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+              <Bar dataKey="After" fill="#319795" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
     </div>
   );
 }
 
 function ChangeBreakdown({ metrics }: { metrics: BenefitMetric[] }) {
-  const significantChanges = metrics
-    .filter((m) => Math.abs(m.after - m.before) > 0)
-    .sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before));
-
-  const chartData = significantChanges.map((m) => ({
-    name: m.label,
-    change: m.after - m.before,
-    category: m.category,
-  }));
-
-  const getBarColor = (entry: { change: number; category: string }) => {
-    if (entry.category === 'tax') {
-      return entry.change > 0 ? '#ef4444' : '#22c55e';
-    }
-    return entry.change > 0 ? '#22c55e' : '#ef4444';
-  };
-
-  // Truncate long labels for chart display
-  const truncateLabel = (label: string, maxLength: number = 18) => {
-    if (label.length <= maxLength) return label;
-    return label.substring(0, maxLength - 1) + '…';
-  };
-
-  if (chartData.length === 0) {
-    return (
-      <div className="card p-6">
-        <h3 className="text-base font-semibold text-gray-900 mb-4">
-          What changed
-        </h3>
-        <p className="text-gray-500 text-center py-8">No changes detected</p>
-      </div>
-    );
-  }
-
+  const chartData = metrics
+    .map((m) => ({ name: m.label, change: signed(m, m.after - m.before) }))
+    .filter((d) => Math.abs(d.change) >= 0.5)
+    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
   return (
     <div className="card p-6">
-      <h3 className="text-base font-semibold text-gray-900 mb-4">
-        What changed
-      </h3>
-      <div style={{ height: Math.max(224, chartData.length * 40) }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={chartData}
-            layout="vertical"
-            margin={{ top: 5, right: 20, left: 20, bottom: 5 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-            <XAxis
-              type="number"
-              tickFormatter={(value) => {
-                const prefix = value >= 0 ? '+' : '';
-                return `${prefix}$${(value / 1000).toFixed(0)}k`;
-              }}
-              tick={{ fontSize: 12, fill: '#6b7280' }}
-              axisLine={{ stroke: '#e5e7eb' }}
-            />
-            <YAxis
-              type="category"
-              dataKey="name"
-              width={130}
-              tick={{ fontSize: 11, fill: '#374151' }}
-              axisLine={{ stroke: '#e5e7eb' }}
-              tickFormatter={(value) => truncateLabel(value)}
-            />
-            <Tooltip
-              formatter={(value) => formatChange(value as number)}
-              contentStyle={{
-                backgroundColor: 'white',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
-              }}
-              labelStyle={{ color: '#374151', fontWeight: 500 }}
-            />
-            <Bar dataKey="change" radius={[0, 4, 4, 0]}>
-              {chartData.map((entry, index) => (
-                <Cell key={`cell-${index}`} fill={getBarColor(entry)} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      <h3 className="text-base font-semibold text-gray-900 mb-1">Change in net income by source</h3>
+      <p className="text-xs text-gray-500 mb-4">A tax or premium increase shows as a negative change.</p>
+      {chartData.length === 0 ? (
+        <p className="text-gray-500 text-center py-8">No changes</p>
+      ) : (
+        <div style={{ height: Math.max(224, chartData.length * 40) }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} layout="vertical" margin={{ top: 5, right: 20, left: 20, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis
+                type="number"
+                tickFormatter={(value) => `${value >= 0 ? '+' : '−'}$${Math.abs(value / 1000).toFixed(0)}k`}
+                tick={{ fontSize: 12, fill: '#6b7280' }}
+                axisLine={{ stroke: '#e5e7eb' }}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                width={150}
+                tick={{ fontSize: 11, fill: '#374151' }}
+                axisLine={{ stroke: '#e5e7eb' }}
+                tickFormatter={(value) => truncateLabel(value)}
+              />
+              <Tooltip formatter={(value) => formatChange(value as number)} />
+              <Bar dataKey="change" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                {chartData.map((entry, index) => (
+                  <Cell key={`cell-${index}`} fill={entry.change >= 0 ? '#319795' : '#6B7280'} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
     </div>
   );
 }
 
-function DetailedBreakdown({ metrics }: { metrics: BenefitMetric[]; showAll: boolean }) {
-  const [showZeroPrograms, setShowZeroPrograms] = useState(false);
+const SECTIONS: { key: string; label: string; note?: string; match: (m: BenefitMetric) => boolean }[] = [
+  { key: 'income', label: 'Income', match: (m) => m.category === 'income' },
+  { key: 'benefit', label: 'Benefits', match: (m) => m.category === 'benefit' },
+  { key: 'tax', label: 'Taxes (after credits)', match: (m) => m.category === 'tax' },
+  { key: 'health', label: 'Health premiums', match: (m) => m.category === 'health' },
+  {
+    key: 'credit',
+    label: 'Tax credits',
+    note: 'Already included in the taxes above.',
+    match: (m) => m.category === 'credit' || m.category === 'state_credit',
+  },
+];
 
-  // Separate metrics into those with values and those without
-  const activeMetrics: BenefitMetric[] = [];
-  const zeroMetrics: BenefitMetric[] = [];
-
-  metrics.forEach((m) => {
-    const hasValue = m.before !== 0 || m.after !== 0;
-    const isStateProgram = m.category === 'state_credit' || m.category === 'state_benefit';
-
-    // Always hide state programs with no values (too many to show)
-    if (isStateProgram && !hasValue) return;
-
-    if (hasValue) {
-      activeMetrics.push(m);
-    } else {
-      zeroMetrics.push(m);
-    }
-  });
-
-  // Build categories for active metrics
-  const categories: Record<string, { label: string; items: BenefitMetric[] }> = {
-    tax: { label: 'Taxes', items: [] },
-    credit: { label: 'Federal Tax Credits', items: [] },
-    benefit: { label: 'Federal Benefits', items: [] },
-    state: { label: 'State Programs', items: [] },
-  };
-
-  activeMetrics.forEach((m) => {
-    const isStateProgram = m.category === 'state_credit' || m.category === 'state_benefit';
-    if (isStateProgram) {
-      categories.state.items.push(m);
-    } else if (categories[m.category]) {
-      categories[m.category].items.push(m);
-    }
-  });
-
-  // Build categories for zero metrics (only federal, not state)
-  const zeroCategories: Record<string, { label: string; items: BenefitMetric[] }> = {
-    credit: { label: 'Federal Tax Credits', items: [] },
-    benefit: { label: 'Federal Benefits', items: [] },
-  };
-
-  zeroMetrics.forEach((m) => {
-    if (zeroCategories[m.category]) {
-      zeroCategories[m.category].items.push(m);
-    }
-  });
-
-  const nonEmptyCategories = Object.entries(categories).filter(
-    ([, category]) => category.items.length > 0
-  );
-
-  const nonEmptyZeroCategories = Object.entries(zeroCategories).filter(
-    ([, category]) => category.items.length > 0
-  );
+function DetailedBreakdown({ metrics }: { metrics: BenefitMetric[] }) {
+  const [showZero, setShowZero] = useState(false);
+  const hasValue = (m: BenefitMetric) => m.before !== 0 || m.after !== 0;
+  const zeroCount = metrics.filter((m) => !hasValue(m)).length;
 
   const renderItem = (item: BenefitMetric) => {
     const diff = item.after - item.before;
-    const isTax = item.category === 'tax';
-    const isPositive = isTax ? diff < 0 : diff > 0;
-    const isNegative = isTax ? diff > 0 : diff < 0;
-    const tooltip = PROGRAM_TOOLTIPS[item.name];
-
+    const effect = signed(item, diff);
+    const tooltip = ROW_TOOLTIPS[item.name];
     return (
       <div
         key={item.name}
-        className="flex items-center justify-between py-2.5 px-3 -mx-3 rounded-lg hover:bg-gray-50 transition-colors group"
+        className="flex items-center justify-between py-2.5 px-3 -mx-3 rounded-lg hover:bg-gray-50 transition-colors"
       >
         <div className="flex items-center gap-2">
           <span className="text-sm text-gray-700">{item.label}</span>
           {tooltip && (
-            <div className="relative group/tooltip">
-              <svg
-                className="w-4 h-4 text-gray-300 group-hover/tooltip:text-gray-500 cursor-help transition-colors"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
+            <span className="relative group/tooltip">
+              <svg className="w-4 h-4 text-gray-300 group-hover/tooltip:text-gray-500 cursor-help" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-label={tooltip}>
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              <div className="absolute left-0 bottom-full mb-2 hidden group-hover/tooltip:block z-10 w-64">
-                <div className="bg-gray-900 text-white text-xs rounded-lg py-2 px-3 shadow-lg">
-                  {tooltip}
-                  <div className="absolute left-3 top-full w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-900" />
-                </div>
-              </div>
-            </div>
+              <span className="absolute left-0 bottom-full mb-2 hidden group-hover/tooltip:block z-10 w-64 bg-gray-900 text-white text-xs rounded-lg py-2 px-3 shadow-lg">
+                {tooltip}
+              </span>
+            </span>
           )}
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-gray-400">
-            {formatCurrency(item.before)}
-          </span>
-          <svg className="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <div className="flex items-center gap-3 tabular-nums">
+          <span className="text-sm text-gray-400">{formatCurrency(item.before)}</span>
+          <svg className="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
           </svg>
-          <span className="text-sm font-medium text-gray-900">
-            {formatCurrency(item.after)}
-          </span>
-          {diff !== 0 && (
+          <span className="text-sm font-medium text-gray-900">{formatCurrency(item.after)}</span>
+          {Math.abs(diff) >= 0.5 && (
             <span
               className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                isPositive
-                  ? 'bg-green-50 text-green-600'
-                  : isNegative
-                  ? 'bg-red-50 text-red-600'
-                  : 'bg-gray-50 text-gray-500'
+                !item.inNet ? 'bg-gray-50 text-gray-500' : effect > 0 ? 'bg-green-50 text-green-600' : 'bg-red-50 text-red-600'
               }`}
             >
               {formatChange(diff)}
@@ -473,54 +293,27 @@ function DetailedBreakdown({ metrics }: { metrics: BenefitMetric[]; showAll: boo
 
   return (
     <div className="card p-6">
-      <h3 className="text-base font-semibold text-gray-900 mb-5">
-        Detailed breakdown
-      </h3>
+      <h3 className="text-base font-semibold text-gray-900 mb-5">Detailed breakdown</h3>
       <div className="space-y-6">
-        {nonEmptyCategories.map(([key, category]) => (
-          <div key={key}>
-            <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-              {category.label}
-            </h4>
-            <div className="space-y-1">
-              {category.items.map(renderItem)}
+        {SECTIONS.map((section) => {
+          const items = metrics.filter((m) => section.match(m) && (showZero || hasValue(m)));
+          if (items.length === 0) return null;
+          return (
+            <div key={section.key}>
+              <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">{section.label}</h4>
+              {section.note && <p className="text-xs text-gray-400 mb-2">{section.note}</p>}
+              <div className="space-y-1">{items.map(renderItem)}</div>
             </div>
-          </div>
-        ))}
-
-        {/* Collapsible section for programs with $0 values */}
-        {nonEmptyZeroCategories.length > 0 && (
+          );
+        })}
+        {zeroCount > 0 && (
           <div className="pt-4 border-t border-gray-100">
             <button
-              onClick={() => setShowZeroPrograms(!showZeroPrograms)}
-              className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-700 transition-colors"
+              onClick={() => setShowZero(!showZero)}
+              className="text-sm text-gray-500 hover:text-gray-700 transition-colors"
             >
-              <svg
-                className={`w-4 h-4 transition-transform ${showZeroPrograms ? 'rotate-90' : ''}`}
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              </svg>
-              {showZeroPrograms ? 'Hide' : 'Show'} programs you don&apos;t currently qualify for
-              <span className="text-gray-400">({zeroMetrics.length})</span>
+              {showZero ? 'Hide' : 'Show'} rows that are $0 before and after ({zeroCount})
             </button>
-
-            {showZeroPrograms && (
-              <div className="mt-4 space-y-6">
-                {nonEmptyZeroCategories.map(([key, category]) => (
-                  <div key={key}>
-                    <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-                      {category.label}
-                    </h4>
-                    <div className="space-y-1 opacity-60">
-                      {category.items.map(renderItem)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -528,30 +321,111 @@ function DetailedBreakdown({ metrics }: { metrics: BenefitMetric[]; showAll: boo
   );
 }
 
-export default function ResultsView({ result, household, onTryAnother, onReset }: ResultsViewProps) {
-  const [showAllBenefits, setShowAllBenefits] = useState(false);
+function ShareResult({ result, shareUrl }: { result: SimulationResult; shareUrl: string }) {
+  const [copied, setCopied] = useState<'link' | 'citation' | null>(null);
+  const cite = citation({
+    url: shareUrl,
+    version: result.model.policyengineUs,
+    year: result.model.year,
+    accessed: new Date(),
+  });
+  const copy = async (text: string, what: 'link' | 'citation') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
+      setTimeout(() => setCopied(null), 2000);
+    } catch {
+      setCopied(null);
+    }
+  };
+  return (
+    <div className="card p-6">
+      <h3 className="text-base font-semibold text-gray-900 mb-2">Share or cite these results</h3>
+      <p className="text-sm text-gray-600 mb-3">
+        The link opens Crossroads with this household and these changes, and reruns them. It holds only what was
+        entered.
+      </p>
+      <div className="flex flex-col sm:flex-row gap-2">
+        <input
+          readOnly
+          aria-label="Link to these results"
+          value={shareUrl}
+          className="flex-1 min-w-0 text-sm border border-gray-200 rounded-lg px-3 py-2 bg-gray-50"
+          onFocus={(e) => e.target.select()}
+        />
+        <button onClick={() => copy(shareUrl, 'link')} className="btn btn-secondary">
+          {copied === 'link' ? 'Copied' : 'Copy link'}
+        </button>
+      </div>
+      <p className="mt-4 text-sm text-gray-700 break-all" data-testid="citation">{cite}</p>
+      <button onClick={() => copy(cite, 'citation')} className="btn btn-ghost mt-2">
+        {copied === 'citation' ? 'Copied' : 'Copy citation'}
+      </button>
+    </div>
+  );
+}
+
+function Assumptions({ result }: { result: SimulationResult }) {
+  return (
+    <div className="card p-6">
+      <h3 className="text-base font-semibold text-gray-900 mb-3">About these estimates</h3>
+      <ul className="list-disc pl-5 space-y-1.5 text-sm text-gray-600">
+        <li>
+          Calculated with PolicyEngine&apos;s model of federal and state rules (policyengine-us{' '}
+          {result.model.policyengineUs}) for {result.model.year}, over the whole year.
+        </li>
+        <li>
+          Net income after health premiums is earnings and other income, plus benefits, minus taxes after credits,
+          minus marketplace premiums after the premium tax credit and any state premium help.
+        </li>
+        {result.unemployment.length > 0 && (
+          <li>
+            Unemployment insurance is estimated from the state&apos;s benefit formula and the wages entered. It
+            assumes the claimant is otherwise eligible (for example, lost the job through no fault of their own and
+            is able, available and looking for work). The state agency decides eligibility and the amount. This
+            tool does not file a claim; state agencies are listed in the U.S. Department of Labor&apos;s{' '}
+            <a
+              href="https://www.careeronestop.org/LocalHelp/UnemploymentBenefits/find-unemployment-benefits.aspx"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#319795] hover:text-[#285E61] underline"
+            >
+              CareerOneStop directory
+            </a>
+            .
+          </li>
+        )}
+        {result.unemployment.length > 0 && result.model.year === 2027 && (
+          <li>
+            Where a state has not published its 2027 benefit amounts, the model uses its latest published values.
+          </li>
+        )}
+        {result.unemployment.length > 0 && (
+          <li>
+            A job loss is modeled as weeks without pay, then a return to the same pay. Employer health coverage is
+            unchanged unless Losing health insurance is added.
+          </li>
+        )}
+        <li>Benefits assume everyone eligible takes them up. Assets, expenses and local programs are mostly not modeled.</li>
+      </ul>
+    </div>
+  );
+}
+
+export default function ResultsView({
+  result,
+  household,
+  afterState,
+  shareUrl,
+  onTryAnother,
+  onReset,
+}: ResultsViewProps) {
+  const [showAll, setShowAll] = useState(false);
   const [showCliffChart, setShowCliffChart] = useState(false);
 
-  // Defensive checks for incomplete data
-  const metrics = result?.before?.metrics || [];
-
-  const primaryMetrics = metrics.filter(
-    m => m.priority === 1 || m.before !== 0 || m.after !== 0
-  );
-
-  const secondaryWithValues = metrics.filter(
-    m => m.priority === 2 && (m.before !== 0 || m.after !== 0)
-  );
-
-  // If result is malformed, show error state
-  if (!result?.before || !result?.after) {
+  if (!result?.before || !result?.after || !result.metrics) {
     return (
       <div className="card p-8 text-center">
-        <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <svg className="w-8 h-8 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-        </div>
         <h3 className="text-lg font-semibold text-gray-900 mb-2">Something went wrong</h3>
         <p className="text-gray-500 mb-4">The simulation returned incomplete data. Please try again.</p>
         <button onClick={onTryAnother} className="btn btn-primary">
@@ -561,122 +435,88 @@ export default function ResultsView({ result, household, onTryAnother, onReset }
     );
   }
 
+  const inNet = result.metrics.filter((m) => m.inNet);
+  const keyRows = inNet.filter((m) => m.priority === 1 && (m.before !== 0 || m.after !== 0));
+  const hidden = inNet.filter((m) => m.priority === 2 && (m.before !== 0 || m.after !== 0)).length;
+  const chartRows = showAll ? inNet : keyRows;
+  const personLabel = (index: number) =>
+    result.before.coverage.find((p) => p.index === index)?.label ?? 'You';
+
   return (
     <div className="space-y-6">
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard title="Net income after health premiums" before={result.before.netIncome} after={result.after.netIncome} />
+        <SummaryCard title="Taxes (after credits)" before={result.before.totalTax} after={result.after.totalTax} inverse />
+        <SummaryCard title="Benefits" before={result.before.totalBenefits} after={result.after.totalBenefits} />
         <SummaryCard
-          title="Net income"
-          before={result.before.netIncome}
-          after={result.after.netIncome}
-          icon={
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          }
-        />
-        <SummaryCard
-          title="Total taxes"
-          before={result.before.totalTax}
-          after={result.after.totalTax}
+          title="Health premiums (after credits)"
+          before={result.before.healthPremiums.netPremiums}
+          after={result.after.healthPremiums.netPremiums}
           inverse
-          icon={
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2zM10 8.5a.5.5 0 11-1 0 .5.5 0 011 0zm5 5a.5.5 0 11-1 0 .5.5 0 011 0z" />
-            </svg>
-          }
-        />
-        <SummaryCard
-          title="Benefits & credits"
-          before={result.before.totalBenefits}
-          after={result.after.totalBenefits}
-          icon={
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7" />
-            </svg>
-          }
         />
       </div>
 
-      {/* Healthcare Coverage */}
-      <HealthcareCoverageCard
-        before={result.healthcareBefore}
-        after={result.healthcareAfter}
+      {result.unemployment.map((ui) => (
+        <UnemploymentPanel key={ui.memberIndex} ui={ui} person={personLabel(ui.memberIndex)} />
+      ))}
+
+      <CoverageCard
+        before={result.before.coverage}
+        after={result.after.coverage}
+        state={household.state}
+        afterState={afterState}
+        hasCounty={Boolean(household.county)}
       />
 
-      {/* View Toggle */}
       <div className="flex justify-center">
         <div className="inline-flex rounded-xl border border-[#E2E8F0] p-1 bg-white">
           <button
-            onClick={() => setShowAllBenefits(false)}
+            onClick={() => setShowAll(false)}
             className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-              !showAllBenefits
-                ? 'bg-[#319795] text-white shadow-sm'
-                : 'text-[#5A5A5A] hover:bg-[#F9FAFB]'
+              !showAll ? 'bg-[#319795] text-white shadow-sm' : 'text-[#5A5A5A] hover:bg-[#F9FAFB]'
             }`}
           >
             Key changes
           </button>
           <button
-            onClick={() => setShowAllBenefits(true)}
+            onClick={() => setShowAll(true)}
             className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-              showAllBenefits
-                ? 'bg-[#319795] text-white shadow-sm'
-                : 'text-[#5A5A5A] hover:bg-[#F9FAFB]'
+              showAll ? 'bg-[#319795] text-white shadow-sm' : 'text-[#5A5A5A] hover:bg-[#F9FAFB]'
             }`}
           >
-            All programs ({result.before.metrics.length})
+            All rows
           </button>
         </div>
       </div>
-
-      {/* Secondary benefits hint */}
-      {!showAllBenefits && secondaryWithValues.length > 0 && (
+      {!showAll && hidden > 0 && (
         <p className="text-center text-sm text-gray-500">
-          {secondaryWithValues.length} additional benefit{secondaryWithValues.length !== 1 ? 's' : ''} not shown.{' '}
-          <button
-            onClick={() => setShowAllBenefits(true)}
-            className="text-[#319795] hover:text-[#285E61] font-medium transition-colors"
-          >
+          {hidden} more row{hidden !== 1 ? 's' : ''} not shown.{' '}
+          <button onClick={() => setShowAll(true)} className="text-[#319795] hover:text-[#285E61] font-medium">
             Show all
           </button>
         </p>
       )}
 
-      {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <ComparisonChart metrics={showAllBenefits ? result.before.metrics : primaryMetrics} />
-        <ChangeBreakdown metrics={showAllBenefits ? result.before.metrics : primaryMetrics} />
+        <ComparisonChart metrics={chartRows} />
+        <ChangeBreakdown metrics={chartRows} />
       </div>
 
-      {/* Detailed Breakdown */}
-      <DetailedBreakdown metrics={result.before.metrics} showAll={showAllBenefits} />
+      <DetailedBreakdown metrics={result.metrics} />
 
-      {/* Cliff Analysis Toggle */}
       <div className="flex justify-center">
         <button
           onClick={() => setShowCliffChart(!showCliffChart)}
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" />
-          </svg>
           {showCliffChart ? 'Hide' : 'Show'} benefit cliffs analysis
-          <svg
-            className={`w-4 h-4 transition-transform ${showCliffChart ? 'rotate-180' : ''}`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
         </button>
       </div>
-
-      {/* Cliff Chart */}
       {showCliffChart && <CliffChart household={household} />}
 
-      {/* Actions */}
+      {shareUrl && <ShareResult result={result} shareUrl={shareUrl} />}
+      <Assumptions result={result} />
+
       <div className="flex justify-center gap-3 pt-4">
         <button onClick={onTryAnother} className="btn btn-primary">
           Model another change

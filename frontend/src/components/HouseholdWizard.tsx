@@ -2,10 +2,15 @@
 
 import { useState } from 'react';
 import { Household, US_STATES } from '@/types';
+import { LA_COUNTY, onlyCounty } from '@/lib/counties';
+import { DEFAULT_YEAR, TAX_YEARS } from '@/lib/states';
+import CountyPicker from './CountyPicker';
 
 interface HouseholdWizardProps {
   onComplete: (household: Household) => void;
   onPartialChange?: (partial: Partial<Household>) => void;
+  /** A household to edit: the wizard opens on its last step, filled in. */
+  initial?: Household | null;
 }
 
 type FilingStatus = Household['filingStatus'];
@@ -59,33 +64,46 @@ function MoneyInput({
   );
 }
 
-export default function HouseholdWizard({ onComplete, onPartialChange }: HouseholdWizardProps) {
-  const [step, setStep] = useState(1);
+export default function HouseholdWizard({ onComplete, onPartialChange, initial }: HouseholdWizardProps) {
+  const editing = Boolean(initial);
+  const initialMarried = initial ? isMarriedStatus(initial.filingStatus) : false;
+  const [step, setStep] = useState(editing ? 6 : 1);
 
-  const [state, setState] = useState('');
-  const [year, setYear] = useState(2026);
+  const [state, setState] = useState(initial?.state ?? '');
+  const [county, setCounty] = useState(initial?.county ?? '');
+  const [zip, setZip] = useState(initial?.zipCode ?? '');
+  const [year, setYear] = useState(initial?.year ?? DEFAULT_YEAR);
+  // A household opened from an older link can carry a year no longer offered.
+  const yearOptions = [...TAX_YEARS, ...(TAX_YEARS.includes(year) ? [] : [year])].sort((a, b) => b - a);
 
-  const [filingStatus, setFilingStatus] = useState<FilingStatus>('single');
-  const [filingTouched, setFilingTouched] = useState(false);
+  const [filingStatus, setFilingStatus] = useState<FilingStatus>(initial?.filingStatus ?? 'single');
+  const [filingTouched, setFilingTouched] = useState(editing);
 
-  const [age, setAge] = useState<string>('');
-  const [spouseAge, setSpouseAge] = useState<string>('');
+  const [age, setAge] = useState<string>(initial ? String(initial.age) : '');
+  const [spouseAge, setSpouseAge] = useState<string>(
+    initial && initialMarried ? String(initial.spouseAge) : '',
+  );
 
-  const [income, setIncome] = useState<string>('');
-  const [spouseIncome, setSpouseIncome] = useState<string>('');
+  const [income, setIncome] = useState<string>(initial ? String(initial.income) : '');
+  const [spouseIncome, setSpouseIncome] = useState<string>(
+    initial && initialMarried ? String(initial.spouseIncome) : '',
+  );
 
-  const [hasESI, setHasESI] = useState(false);
-  const [spouseHasESI, setSpouseHasESI] = useState(false);
-  const [esiTouched, setEsiTouched] = useState(false);
+  const [hasESI, setHasESI] = useState(initial?.hasESI ?? false);
+  const [spouseHasESI, setSpouseHasESI] = useState(initial?.spouseHasESI ?? false);
+  const [esiTouched, setEsiTouched] = useState(editing);
 
-  const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(null);
-  const [childAges, setChildAges] = useState<Array<number | ''>>([]);
+  const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(
+    initial ? (initial.childAges.length > 0 ? 'yes' : null) : null,
+  );
+  const [childAges, setChildAges] = useState<Array<number | ''>>(initial?.childAges ?? []);
 
   const married = isMarriedStatus(filingStatus);
 
   function buildPartial(overrides: Partial<Household> = {}): Partial<Household> {
     const partial: Partial<Household> = { year };
     if (state) partial.state = state;
+    if (county) partial.county = county;
     if (filingTouched) partial.filingStatus = filingStatus;
     const myAge = parseInt(age, 10);
     if (!isNaN(myAge) && myAge > 0) partial.age = myAge;
@@ -154,6 +172,8 @@ export default function HouseholdWizard({ onComplete, onPartialChange }: Househo
     const numericChildAges = finalChildAges.map((a) => (a === '' ? 0 : a));
     const household: Household = {
       state: state || 'CA',
+      ...(county ? { county } : {}),
+      ...(county === LA_COUNTY && zip.length === 5 ? { zipCode: zip } : {}),
       filingStatus,
       age: parseInt(age, 10) || 30,
       spouseAge: married ? parseInt(spouseAge, 10) || 30 : 30,
@@ -169,7 +189,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange }: Househo
 
   const progressPercent = (step / TOTAL_STEPS_INCLUDING_CHANGE) * 100;
 
-  const step1Valid = state !== '';
+  const step1Valid = state !== '' && county !== '' && (zip === '' || zip.length === 5);
   const step3Valid =
     age !== '' &&
     parseInt(age, 10) >= 18 &&
@@ -197,14 +217,19 @@ export default function HouseholdWizard({ onComplete, onPartialChange }: Househo
           <form onSubmit={(e) => { e.preventDefault(); if (step1Valid) goNext(); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">Where do you live?</h2>
             <p className="text-sm text-gray-500 mb-6">
-              State and tax year determine which programs and rates apply.
+              State, county and tax year set which programs, rates and premiums apply.
             </p>
             <div className="flex flex-col gap-4 max-w-sm">
               <div>
-                <label className="label">State</label>
+                <label className="label" htmlFor="household-state">State</label>
                 <select
+                  id="household-state"
                   value={state}
-                  onChange={(e) => setState(e.target.value)}
+                  onChange={(e) => {
+                    setState(e.target.value);
+                    setCounty(onlyCounty(e.target.value));
+                    setZip('');
+                  }}
                   autoFocus
                   className="select-field"
                 >
@@ -214,17 +239,28 @@ export default function HouseholdWizard({ onComplete, onPartialChange }: Househo
                   ))}
                 </select>
               </div>
+              <CountyPicker
+                id="household"
+                state={state}
+                county={county}
+                zip={zip}
+                onCountyChange={(c) => {
+                  setCounty(c);
+                  setZip('');
+                }}
+                onZipChange={setZip}
+              />
               <div>
-                <label className="label">Tax year</label>
+                <label className="label" htmlFor="household-year">Tax year</label>
                 <select
+                  id="household-year"
                   value={year}
                   onChange={(e) => setYear(parseInt(e.target.value, 10))}
                   className="select-field"
                 >
-                  <option value={2026}>2026</option>
-                  <option value={2025}>2025</option>
-                  <option value={2024}>2024</option>
-                  <option value={2023}>2023</option>
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
                 </select>
               </div>
             </div>
