@@ -5,7 +5,8 @@ import HouseholdWizard from '@/components/HouseholdWizard';
 import ChangeWizard from '@/components/ChangeWizard';
 import ResultsView from '@/components/ResultsView';
 import { Household, LifeEventType, SimulationResult, SelectedEvent, LIFE_EVENTS, US_STATES } from '@/types';
-import { decodeScenario, scenarioQuery } from '@/lib/share';
+import { readScenario, scenarioQuery } from '@/lib/share';
+import { CountyList, countyName, useCounties } from '@/lib/counties';
 
 interface SavedScenario {
   id: string;
@@ -19,6 +20,7 @@ function newScenarioId(): string {
 
 export default function Home() {
   const [household, setHousehold] = useState<Household | null>(null);
+  const counties = useCounties();
   const [partialHousehold, setPartialHousehold] = useState<Partial<Household>>({});
   const [appliedEvents, setAppliedEvents] = useState<SelectedEvent[]>([]);
   const [scenarios, setScenarios] = useState<SavedScenario[]>([]);
@@ -95,15 +97,14 @@ export default function Home() {
   useEffect(() => {
     if (bootstrapped.current) return;
     bootstrapped.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const encoded = params.get('s');
-    if (encoded) {
-      const scenario = decodeScenario(encoded);
-      if (scenario) {
-        // Reads the shared link from the address once, after hydration; the
-        // server render can't see it.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setHousehold(scenario.household);
+    const scenario = readScenario(window.location.search);
+    if (scenario) {
+      // Reads the deep link from the address once, after hydration; the
+      // server render can't see it. A link without changes opens the
+      // change step.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setHousehold(scenario.household);
+      if (scenario.events.length > 0) {
         setAppliedEvents(scenario.events);
         runSimulation(scenario.household, scenario.events);
       }
@@ -113,6 +114,8 @@ export default function Home() {
   const handleWizardComplete = (h: Household) => {
     setEditingHousehold(false);
     setHousehold(h);
+    // The address holds the household from here on, so it can be shared.
+    window.history.replaceState({}, '', scenarioQuery(h, []));
     setAppliedEvents([]);
     setScenarios([]);
     setCurrentScenarioId(null);
@@ -148,7 +151,7 @@ export default function Home() {
     setCurrentScenarioId(null);
     setError(null);
     setShareUrl(null);
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({}, '', household ? scenarioQuery(household, []) : window.location.pathname);
   };
 
   const handleReset = () => {
@@ -181,11 +184,11 @@ export default function Home() {
                 {getHeroHeadline(appliedEvents, result)}
               </h1>
               <p className="text-[15px] text-gray-500 leading-relaxed">
-                {householdSummaryLine(household)}
+                {householdSummaryLine(household, counties)}
               </p>
               {(() => {
                 const changes = appliedEvents.flatMap((e) =>
-                  describeScenarioChanges(e.type, e.params, household),
+                  describeScenarioChanges(e.type, e.params, household, counties),
                 );
                 if (changes.length === 0) return null;
                 return (
@@ -395,12 +398,17 @@ function describeEvents(events: SelectedEvent[]): string {
   return `${events.length} combined changes`;
 }
 
-function householdSummaryLine(h: Household): string {
+function placeName(state: string, county: string | undefined, counties: CountyList | null): string {
+  const stateName = US_STATES.find((s) => s.code === state)?.name ?? state;
+  const name = countyName(counties, state, county);
+  return name && name !== stateName ? `${name}, ${stateName}` : stateName;
+}
+
+function householdSummaryLine(h: Household, counties: CountyList | null): string {
   const married = h.filingStatus === 'married_jointly' || h.filingStatus === 'married_separately';
-  const stateName = US_STATES.find((s) => s.code === h.state)?.name ?? h.state;
   const totalIncome = h.income + (married ? h.spouseIncome ?? 0 : 0);
   const parts = [
-    stateName,
+    placeName(h.state, h.county, counties),
     married ? `Married, ages ${h.age} & ${h.spouseAge}` : `Single, age ${h.age}`,
     `$${totalIncome.toLocaleString()}/yr household income`,
   ];
@@ -411,12 +419,10 @@ function householdSummaryLine(h: Household): string {
 }
 
 function PartialSummary({ partial }: { partial: Partial<Household> }) {
+  const counties = useCounties();
   const items: { label: string; value: string }[] = [];
   if (partial.state) {
-    items.push({
-      label: 'State',
-      value: US_STATES.find((s) => s.code === partial.state)?.name ?? partial.state,
-    });
+    items.push({ label: 'Location', value: placeName(partial.state, partial.county, counties) });
   }
   if (partial.year) {
     items.push({ label: 'Tax year', value: String(partial.year) });
@@ -530,6 +536,7 @@ function describeScenarioChanges(
   eventType: LifeEventType,
   params: Record<string, unknown>,
   household: Household,
+  counties: CountyList | null,
 ): ScenarioChange[] {
   const fmt = (annual: number) => `$${Math.round(annual).toLocaleString()}/yr`;
   const out: ScenarioChange[] = [];
@@ -568,7 +575,11 @@ function describeScenarioChanges(
     case 'moving_states': {
       const newState = (params.newState as string) ?? household.state;
       if (newState !== household.state) {
-        out.push({ label: 'State', before: household.state, after: newState });
+        out.push({
+          label: 'Moving',
+          before: placeName(household.state, household.county, counties),
+          after: placeName(newState, params.newCounty as string | undefined, counties),
+        });
       }
       return out;
     }
@@ -609,9 +620,11 @@ function getHeroHeadline(events: SelectedEvent[], result: SimulationResult): str
   const subject = describeEvents(events);
   const delta = result.diff?.netIncome ?? 0;
   const amount = `$${Math.abs(Math.round(delta)).toLocaleString()}`;
-  if (delta > 0.5) return `${subject} raises your annual net income after health premiums by ${amount}.`;
-  if (delta < -0.5) return `${subject} lowers your annual net income after health premiums by ${amount}.`;
-  return `${subject} leaves your annual net income after health premiums unchanged.`;
+  const plural = events.length > 1;
+  const verb = (one: string, many: string) => (plural ? many : one);
+  if (delta > 0.5) return `${subject} ${verb('raises', 'raise')} your annual net income after health premiums by ${amount}.`;
+  if (delta < -0.5) return `${subject} ${verb('lowers', 'lower')} your annual net income after health premiums by ${amount}.`;
+  return `${subject} ${verb('leaves', 'leave')} your annual net income after health premiums unchanged.`;
 }
 
 // The state after the changes: the last move's destination, if any.

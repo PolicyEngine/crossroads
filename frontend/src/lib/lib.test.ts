@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Household } from '@/types';
-import { decodeScenario, encodeScenario, scenarioQuery } from '@/lib/share';
+import { decodeScenario, encodeScenario, readScenario, scenarioQuery } from '@/lib/share';
+import { TAX_YEARS } from '@/lib/states';
 import { getAvailableEvents } from '@/lib/events';
 import { citation, coverageName, formatChange, noPremiumCoverage } from '@/lib/format';
 import { backendUrl } from '@/lib/backend';
@@ -19,40 +20,80 @@ const HOUSEHOLD: Household = {
   year: 2026,
 };
 
-describe('share links', () => {
+describe('deep links', () => {
+  const LA_HOUSEHOLD: Household = { ...HOUSEHOLD, county: 'LOS_ANGELES_COUNTY_CA', zipCode: '91001' };
+
+  it('spells out the household and changes', () => {
+    const query = scenarioQuery(LA_HOUSEHOLD, [
+      { type: 'losing_employment', params: { who: 'you', weeksOut: 26, quarterlyWages: [15000, 15000, 15000, 15000] } },
+    ]);
+    expect(query).toBe(
+      '?state=CA&county=LOS_ANGELES_COUNTY_CA&zip=91001&year=2026&filing=married_jointly&age=35&income=60000' +
+        '&spouse_age=33&spouse_income=30000&children=4,9&esi=you&change=losing_employment' +
+        '&losing_employment.who=you&losing_employment.weeksOut=26' +
+        '&losing_employment.quarterlyWages=15000,15000,15000,15000',
+    );
+  });
+
   it('round-trips a household and several changes', () => {
     const events = [
-      { type: 'losing_employment' as const, params: { who: 'you', weeksOut: 26 } },
+      { type: 'losing_employment' as const, params: { who: 'spouse', weeksOut: 26, claimMonth: 12 } },
       { type: 'losing_esi' as const, params: {} },
+      {
+        type: 'getting_married' as const,
+        params: { spouseAge: 40, spouseIncome: 0, spouseHasESI: true, spouseChildAges: [7] },
+      },
+      {
+        type: 'moving_states' as const,
+        params: { newState: 'TX', newCounty: 'HARRIS_COUNTY_TX' },
+      },
     ];
-    expect(decodeScenario(encodeScenario(HOUSEHOLD, events))).toEqual({ household: HOUSEHOLD, events });
+    expect(readScenario(scenarioQuery(LA_HOUSEHOLD, events))).toEqual({ household: LA_HOUSEHOLD, events });
+    const single: Household = { ...HOUSEHOLD, filingStatus: 'single', spouseIncome: 0, spouseAge: 30, childAges: [] };
+    expect(readScenario(scenarioQuery(single, []))).toEqual({ household: single, events: [] });
   });
 
-  it('opens links made before multi-change links', () => {
-    const legacy = btoa(JSON.stringify({ h: { state: 'TX', income: 40000 }, e: 'having_baby', p: { numBabies: 2 } }));
-    const decoded = decodeScenario(legacy);
-    expect(decoded?.household.state).toBe('TX');
-    expect(decoded?.household.year).toBe(2026);
-    expect(decoded?.events).toEqual([{ type: 'having_baby', params: { numBabies: 2 } }]);
+  it('reads a hand-written link, with defaults for what it leaves out', () => {
+    const scenario = readScenario('?state=tx&county=harris_county_tx&income=40000&change=losing_employment&losing_employment.weeksOut=39&losing_employment.bogus=1');
+    expect(scenario?.household).toMatchObject({
+      state: 'TX', county: 'HARRIS_COUNTY_TX', year: 2026, filingStatus: 'single', age: 30, income: 40000,
+      childAges: [], hasESI: false,
+    });
+    expect(scenario?.events).toEqual([{ type: 'losing_employment', params: { weeksOut: 39 } }]);
   });
 
-  it("survives a '+' read back as a space", () => {
+  it('ignores links without a known state and unknown changes', () => {
+    expect(readScenario('')).toBeNull();
+    expect(readScenario('?state=ZZ&income=1')).toBeNull();
+    expect(readScenario('?state=CA&change=winning_lottery')?.events).toEqual([]);
+  });
+
+  it('still opens ?s= links', () => {
+    const events = [{ type: 'losing_esi' as const, params: {} }];
+    expect(readScenario(`?s=${encodeURIComponent(encodeScenario(HOUSEHOLD, events))}`)).toEqual({
+      household: HOUSEHOLD,
+      events,
+    });
+    const single = btoa(JSON.stringify({ h: { state: 'TX', income: 40000 }, e: 'having_baby', p: { numBabies: 2 } }));
+    expect(readScenario(`?s=${single}`)?.events).toEqual([{ type: 'having_baby', params: { numBabies: 2 } }]);
+    expect(decodeScenario('not base64!')).toBeNull();
+  });
+
+  it("opens ?s= links whose '+' arrived as a space", () => {
     // In ASCII JSON, base64 '+' comes from a '~' at every third byte; one of
     // three lengths of '~' puts it there.
-    const encodings = [1, 2, 3].map((n) => ({
-      events: [{ type: 'having_baby' as const, params: { note: '~'.repeat(n) } }],
-    }));
-    const withPlus = encodings.find((e) => encodeScenario(HOUSEHOLD, e.events).includes('+'));
+    const withPlus = [1, 2, 3]
+      .map((n) => [{ type: 'having_baby' as const, params: { note: '~'.repeat(n) } }])
+      .find((events) => encodeScenario(HOUSEHOLD, events).includes('+'));
     expect(withPlus).toBeDefined();
-    const encoded = encodeScenario(HOUSEHOLD, withPlus!.events);
-    expect(decodeScenario(encoded.replace(/\+/g, ' '))?.events).toEqual(withPlus!.events);
-    const query = scenarioQuery(HOUSEHOLD, withPlus!.events);
-    expect(new URLSearchParams(query).get('s')).toBe(encoded);
+    const encoded = encodeScenario(HOUSEHOLD, withPlus!);
+    expect(decodeScenario(encoded.replace(/\+/g, ' '))?.events).toEqual(withPlus);
   });
+});
 
-  it('ignores unreadable links and unknown changes', () => {
-    expect(decodeScenario('not base64!')).toBeNull();
-    expect(decodeScenario(btoa(JSON.stringify({ v: 2, h: HOUSEHOLD, ev: [{ t: 'winning_lottery' }] })))).toBeNull();
+describe('tax years', () => {
+  it('offers 2025 to 2027', () => {
+    expect(TAX_YEARS).toEqual([2025, 2026, 2027]);
   });
 });
 
@@ -78,7 +119,7 @@ describe('available changes', () => {
 
   it('marks losing employment unavailable before 2026', () => {
     const earlier = getAvailableEvents({ ...HOUSEHOLD, year: 2025 }).find((e) => e.type === 'losing_employment');
-    expect(earlier?.unavailable).toBe('Unemployment insurance is modeled for the 2026 tax year only');
+    expect(earlier?.unavailable).toBe('Unemployment insurance is modeled for the 2026 and 2027 tax years only');
   });
 
   it('describes changing income as an income change only', () => {

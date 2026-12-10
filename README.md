@@ -15,7 +15,10 @@ The package, the Modal image and CI install policyengine-us at an exact commit. 
 - `pyproject.toml`
 - `modal_app.py`
 
-To move the pin, change all three, run the tests, and update `UI_PENDING_STATES` and `UI_YEARS` in `crossroads/config.py` and `frontend/src/lib/states.ts` if the model's unemployment insurance coverage changed.
+To move the pin, change all three, run the tests, and:
+
+- update `UI_PENDING_STATES` and `UI_YEARS` in `crossroads/config.py` and `frontend/src/lib/states.ts` if the model's unemployment insurance coverage changed;
+- run `PYTHONPATH=. python scripts/export_counties.py` to refresh the county list (`tests/test_counties.py` fails until you do).
 
 ## Python quick start
 
@@ -30,7 +33,7 @@ from crossroads.events import LosingEmployment
 
 household = Household(
     state="CA",
-    county="Los Angeles County",  # optional; sets the marketplace rating area
+    county="Los Angeles County",  # or LOS_ANGELES_COUNTY_CA; sets the rating area
     members=[Person(age=50, employment_income=40_000)],
 )
 
@@ -40,7 +43,7 @@ print(result.after["netIncome"] - result.before["netIncome"])  # after health pr
 print(result.unemployment[0]["weeklyBenefit"])
 ```
 
-Without a county, marketplace premiums use the state's first county in the model.
+Without a county, marketplace premiums use the state's first county in the model. The site asks for a county, and for a ZIP code only in Los Angeles County, the one county the model splits into rating areas by ZIP code.
 
 ## Life events
 
@@ -54,7 +57,7 @@ Without a county, marketplace premiums use the state's first county in the model
 | `Move` | Moves to another state |
 | `Pregnancy`, `JobChange`, `Unemployment`, `Retirement`, `MedicareTransition`, `ChildAgingOut` | Available in the package, not offered on the site |
 
-`Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 tax year in every state except Connecticut, Delaware, Hawaii, Montana, Nevada and West Virginia, whose rules are not in the pinned model yet.
+`Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 and 2027 tax years in every state except Connecticut, Delaware, Hawaii, Montana, Nevada and West Virginia, whose rules are not in the pinned model yet. For 2027, states that haven't published 2027 benefit amounts use their latest values. The site offers tax years 2025 to 2027.
 
 ## What the results count
 
@@ -76,7 +79,8 @@ Both the Modal app and the Flask app take the same JSON.
 ```json
 {
   "household": {
-    "state": "CA", "year": 2026, "filingStatus": "single", "age": 50,
+    "state": "CA", "county": "LOS_ANGELES_COUNTY_CA", "year": 2026,
+    "filingStatus": "single", "age": 50,
     "income": 40000, "hasESI": false, "childAges": []
   },
   "lifeEvents": [
@@ -86,6 +90,20 @@ Both the Modal app and the Flask app take the same JSON.
 ```
 
 The response holds `before`, `after`, `diff`, `metrics` (one row per income, benefit, tax, credit and premium line, with `inNet` marking rows inside net income), `unemployment` (one estimate per job loss) and `model` (`policyengineUs`, `year`). Validation errors return status 400 with `{"error": "..."}`. The API stores nothing; the Modal app keeps an in-memory cache keyed by the request and the model version.
+
+## Deep links
+
+The address always holds the household and its changes, so any result can be shared, cited or edited by hand:
+
+```
+?state=CA&county=LOS_ANGELES_COUNTY_CA&year=2026&filing=single&age=50&income=40000
+ &change=losing_employment&losing_employment.weeksOut=39
+```
+
+- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage.
+- Changes: one `change=<type>` per change, in order. Each setting is `<type>.<setting>`, using the API's parameter names, such as `moving_states.newState=TX`.
+- A link with a household and no change opens the change step.
+- Older `?s=` links still open.
 
 ## Local development
 

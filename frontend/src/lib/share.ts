@@ -1,20 +1,174 @@
-import { Household, LifeEventType, LIFE_EVENTS, SelectedEvent } from '@/types';
+import { Household, LifeEventType, LIFE_EVENTS, SelectedEvent, US_STATES } from '@/types';
+import { DEFAULT_YEAR } from '@/lib/states';
 
-// Share links hold the household and the ordered changes in ?s=, base64
-// JSON: {v: 2, h: household, ev: [{t: type, p: params}]}. Links made before
-// version 2 held one change as {h, e: type, p: params}; they still open.
+// Deep links spell out the household and the ordered changes, so a link can
+// be read, cited and edited by hand:
+//
+//   ?state=CA&county=LOS_ANGELES_COUNTY_CA&year=2026&filing=single&age=50
+//    &income=40000&change=losing_employment&losing_employment.weeksOut=39
+//
+// Married households add spouse_age and spouse_income; children=4,9 lists
+// child ages; esi=you|spouse|both marks employer coverage. Each change is a
+// change=<type> entry, in order, and its settings are <type>.<setting>. A
+// link with a household and no change opens the change step.
+//
+// Links made before these held base64 JSON in ?s=; they still open.
 
 const EVENT_TYPES = new Set<string>(LIFE_EVENTS.map((e) => e.type));
+const FILING_STATUSES: Household['filingStatus'][] = [
+  'single',
+  'married_jointly',
+  'married_separately',
+  'head_of_household',
+];
+
+type ParamType = 'number' | 'numbers' | 'boolean' | 'string';
+
+// The change settings a link carries, by name, and how to read them back.
+const PARAM_TYPES: Record<string, ParamType> = {
+  numBabies: 'number',
+  spouseAge: 'number',
+  spouseIncome: 'number',
+  spouseHasESI: 'boolean',
+  spouseChildAges: 'numbers',
+  childrenKeeping: 'number',
+  newState: 'string',
+  newCounty: 'string',
+  newZipCode: 'string',
+  newIncome: 'number',
+  newSpouseIncome: 'number',
+  who: 'string',
+  weeksOut: 'number',
+  claimMonth: 'number',
+  quarterlyWages: 'numbers',
+  partTimeWeeklyEarnings: 'number',
+  partTimeWeeklyHours: 'number',
+  weeksWorked: 'number',
+  hoursPerWeek: 'number',
+};
+
+const isMarried = (status: Household['filingStatus']) =>
+  status === 'married_jointly' || status === 'married_separately';
+
+// Commas are safe in a query string; leaving them unescaped keeps lists readable.
+const encode = (value: string) => encodeURIComponent(value).replace(/%2C/gi, ',');
+
+/** The address query for a household and its changes. */
+export function scenarioQuery(household: Household, events: SelectedEvent[]): string {
+  const pairs: [string, string][] = [['state', household.state]];
+  if (household.county) pairs.push(['county', household.county]);
+  if (household.zipCode) pairs.push(['zip', household.zipCode]);
+  pairs.push(
+    ['year', String(household.year)],
+    ['filing', household.filingStatus],
+    ['age', String(household.age)],
+    ['income', String(household.income)],
+  );
+  const married = isMarried(household.filingStatus);
+  if (married) {
+    pairs.push(['spouse_age', String(household.spouseAge)], ['spouse_income', String(household.spouseIncome)]);
+  }
+  if (household.childAges.length > 0) pairs.push(['children', household.childAges.join(',')]);
+  const spouseESI = married && household.spouseHasESI;
+  const esi = household.hasESI ? (spouseESI ? 'both' : 'you') : spouseESI ? 'spouse' : null;
+  if (esi) pairs.push(['esi', esi]);
+  for (const event of events) {
+    pairs.push(['change', event.type]);
+    for (const [name, value] of Object.entries(event.params)) {
+      if (!(name in PARAM_TYPES) || value === undefined || value === null) continue;
+      pairs.push([`${event.type}.${name}`, Array.isArray(value) ? value.join(',') : String(value)]);
+    }
+  }
+  return '?' + pairs.map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
+}
+
+const numbers = (text: string | null): number[] =>
+  text ? text.split(',').filter((v) => v.trim() !== '').map(Number).filter(Number.isFinite) : [];
+
+function readParam(type: ParamType, text: string): unknown {
+  switch (type) {
+    case 'number': {
+      const n = Number(text);
+      return text.trim() !== '' && Number.isFinite(n) ? n : undefined;
+    }
+    case 'numbers':
+      return numbers(text);
+    case 'boolean':
+      return text === 'true';
+    default:
+      return text;
+  }
+}
+
+function paramsFor(query: URLSearchParams, type: string): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  const prefix = `${type}.`;
+  query.forEach((text, key) => {
+    if (!key.startsWith(prefix)) return;
+    const name = key.slice(prefix.length);
+    const paramType = PARAM_TYPES[name];
+    if (!paramType) return;
+    const value = readParam(paramType, text);
+    if (value !== undefined) params[name] = value;
+  });
+  return params;
+}
+
+export interface Scenario {
+  household: Household;
+  /** Empty when the link holds only a household. */
+  events: SelectedEvent[];
+}
+
+/** The household and changes in an address query, or null if it holds none. */
+export function readScenario(search: string | URLSearchParams): Scenario | null {
+  const query = typeof search === 'string' ? new URLSearchParams(search) : search;
+  const legacy = query.get('s');
+  if (legacy) return decodeScenario(legacy);
+
+  const state = query.get('state')?.toUpperCase();
+  if (!state || !US_STATES.some((s) => s.code === state)) return null;
+  const number = (key: string, fallback: number) => {
+    const text = query.get(key);
+    const n = Number(text);
+    return text !== null && text.trim() !== '' && Number.isFinite(n) ? n : fallback;
+  };
+  const filingText = query.get('filing') as Household['filingStatus'] | null;
+  const filingStatus = filingText && FILING_STATUSES.includes(filingText) ? filingText : 'single';
+  const married = isMarried(filingStatus);
+  const esi = query.get('esi');
+  const household: Household = {
+    state,
+    filingStatus,
+    income: number('income', 0),
+    spouseIncome: married ? number('spouse_income', 0) : 0,
+    spouseAge: married ? number('spouse_age', 30) : 30,
+    childAges: numbers(query.get('children')),
+    age: number('age', 30),
+    hasESI: esi === 'you' || esi === 'both',
+    spouseHasESI: married && (esi === 'spouse' || esi === 'both'),
+    year: number('year', DEFAULT_YEAR),
+  };
+  const county = query.get('county');
+  if (county) household.county = county.toUpperCase();
+  const zip = query.get('zip');
+  if (zip) household.zipCode = zip;
+
+  const events = query
+    .getAll('change')
+    .filter((type) => EVENT_TYPES.has(type))
+    .map((type) => ({ type: type as LifeEventType, params: paramsFor(query, type) }));
+  return { household, events };
+}
+
+// Links from before readable links: ?s= held base64 JSON, either
+// {v: 2, h: household, ev: [{t: type, p: params}]} or one change as
+// {h, e: type, p: params}.
 
 export function encodeScenario(household: Household, events: SelectedEvent[]): string {
   const json = JSON.stringify({ v: 2, h: household, ev: events.map((e) => ({ t: e.type, p: e.params })) });
   return btoa(String.fromCharCode(...new TextEncoder().encode(json)));
 }
-
-/** The address query for a scenario. Base64 can hold '+', which a query
- *  string reads as a space, so it is percent-encoded. */
-export const scenarioQuery = (household: Household, events: SelectedEvent[]) =>
-  `?s=${encodeURIComponent(encodeScenario(household, events))}`;
 
 function householdFrom(h: Partial<Household>): Household {
   return {
@@ -27,11 +181,11 @@ function householdFrom(h: Partial<Household>): Household {
     age: h.age ?? 30,
     hasESI: h.hasESI ?? false,
     spouseHasESI: h.spouseHasESI ?? false,
-    year: h.year ?? 2026,
+    year: h.year ?? DEFAULT_YEAR,
   };
 }
 
-export function decodeScenario(encoded: string): { household: Household; events: SelectedEvent[] } | null {
+export function decodeScenario(encoded: string): Scenario | null {
   try {
     // Older links weren't percent-encoded, so a '+' arrives as a space.
     const bytes = Uint8Array.from(atob(encoded.replace(/ /g, '+')), (c) => c.charCodeAt(0));
