@@ -5,6 +5,7 @@ import HouseholdWizard from '@/components/HouseholdWizard';
 import ChangeWizard from '@/components/ChangeWizard';
 import ResultsView from '@/components/ResultsView';
 import { Household, LifeEventType, SimulationResult, SelectedEvent, LIFE_EVENTS, US_STATES } from '@/types';
+import { decodeScenario, scenarioQuery } from '@/lib/share';
 
 interface SavedScenario {
   id: string;
@@ -14,36 +15,6 @@ interface SavedScenario {
 
 function newScenarioId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-// URL encoding/decoding helpers (single-event scenarios only)
-function encodeScenario(household: Household, event: LifeEventType, params: Record<string, unknown>): string {
-  return btoa(JSON.stringify({ h: household, e: event, p: params }));
-}
-
-function decodeScenario(encoded: string): { household: Household; event: LifeEventType; params: Record<string, unknown> } | null {
-  try {
-    const data = JSON.parse(atob(encoded));
-    if (data.h && data.e) {
-      // Ensure all required household fields have defaults (for backwards compatibility)
-      const household: Household = {
-        state: data.h.state || 'CA',
-        filingStatus: data.h.filingStatus || 'single',
-        income: data.h.income ?? 50000,
-        spouseIncome: data.h.spouseIncome ?? 0,
-        spouseAge: data.h.spouseAge ?? 30,
-        childAges: data.h.childAges || [],
-        age: data.h.age ?? 30,
-        hasESI: data.h.hasESI ?? false,
-        spouseHasESI: data.h.spouseHasESI ?? false,
-        year: data.h.year ?? 2026,
-      };
-      return { household, event: data.e, params: data.p || {} };
-    }
-  } catch {
-    // Invalid encoding
-  }
-  return null;
 }
 
 export default function Home() {
@@ -56,9 +27,20 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [showCopied, setShowCopied] = useState(false);
+  // Editing the household from the change step: the household wizard reopens
+  // filled in.
+  const [editingHousehold, setEditingHousehold] = useState(false);
 
   const result = scenarios.find((s) => s.id === currentScenarioId)?.result ?? null;
   const otherScenarios = scenarios.filter((s) => s.id !== currentScenarioId);
+
+  // The address holds the household and the changes, so it can be shared
+  // and reopens these results.
+  const showScenarioInAddress = (h: Household, events: SelectedEvent[]) => {
+    const query = scenarioQuery(h, events);
+    setShareUrl(`${window.location.origin}${window.location.pathname}${query}`);
+    window.history.replaceState({}, '', query);
+  };
 
   const runSimulation = useCallback(async (h: Household, events: SelectedEvent[]) => {
     if (events.length === 0) return;
@@ -87,15 +69,7 @@ export default function Home() {
       setScenarios((prev) => [...prev, { id, events, result: data }]);
       setCurrentScenarioId(id);
 
-      // Shareable link (single events only for now)
-      if (events.length === 1) {
-        const encoded = encodeScenario(h, events[0].type, events[0].params);
-        setShareUrl(`${window.location.origin}?s=${encoded}`);
-        window.history.replaceState({}, '', `?s=${encoded}`);
-      } else {
-        setShareUrl(null);
-        window.history.replaceState({}, '', window.location.pathname);
-      }
+      showScenarioInAddress(h, events);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
@@ -107,14 +81,7 @@ export default function Home() {
     setCurrentScenarioId(s.id);
     setAppliedEvents(s.events);
     setError(null);
-    if (s.events.length === 1) {
-      const encoded = encodeScenario(h, s.events[0].type, s.events[0].params);
-      setShareUrl(`${window.location.origin}?s=${encoded}`);
-      window.history.replaceState({}, '', `?s=${encoded}`);
-    } else {
-      setShareUrl(null);
-      window.history.replaceState({}, '', window.location.pathname);
-    }
+    showScenarioInAddress(h, s.events);
   }, []);
 
   const removeScenario = useCallback((id: string) => {
@@ -133,15 +100,18 @@ export default function Home() {
     if (encoded) {
       const scenario = decodeScenario(encoded);
       if (scenario) {
-        const events = [{ type: scenario.event, params: scenario.params }];
+        // Reads the shared link from the address once, after hydration; the
+        // server render can't see it.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setHousehold(scenario.household);
-        setAppliedEvents(events);
-        runSimulation(scenario.household, events);
+        setAppliedEvents(scenario.events);
+        runSimulation(scenario.household, scenario.events);
       }
     }
   }, [runSimulation]);
 
   const handleWizardComplete = (h: Household) => {
+    setEditingHousehold(false);
     setHousehold(h);
     setAppliedEvents([]);
     setScenarios([]);
@@ -182,6 +152,7 @@ export default function Home() {
   };
 
   const handleReset = () => {
+    setEditingHousehold(false);
     setHousehold(null);
     setPartialHousehold({});
     setAppliedEvents([]);
@@ -295,11 +266,13 @@ export default function Home() {
           )}
         </div>
 
-        {/* Household wizard (no household yet) */}
-        {!household && (
+        {/* Household wizard (no household yet, or editing it) */}
+        {(!household || editingHousehold) && (
           <>
-            <PartialSummary partial={partialHousehold} />
+            {!editingHousehold && <PartialSummary partial={partialHousehold} />}
             <HouseholdWizard
+              key={editingHousehold ? 'edit' : 'new'}
+              initial={editingHousehold ? household : null}
               onComplete={handleWizardComplete}
               onPartialChange={setPartialHousehold}
             />
@@ -307,9 +280,10 @@ export default function Home() {
         )}
 
         {/* Household entered: show change wizard until results are ready */}
-        {household && !isLoading && !result && !error && (
+        {household && !editingHousehold && !isLoading && !result && !error && (
           <ChangeWizard
             household={household}
+            onBack={() => setEditingHousehold(true)}
             onApply={(events) => {
               setAppliedEvents(events);
               runSimulation(household, events);
@@ -356,9 +330,19 @@ export default function Home() {
         {/* Results */}
         {!isLoading && !error && result && household && (
           <div className="mt-4">
+            <button
+              type="button"
+              onClick={handleTryAnother}
+              className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-[#2C7A7B] hover:text-[#285E61]"
+            >
+              <span aria-hidden="true">←</span>
+              Back
+            </button>
             <ResultsView
               result={result}
               household={household}
+              afterState={stateAfter(household, appliedEvents)}
+              shareUrl={shareUrl}
               onTryAnother={handleTryAnother}
               onReset={handleReset}
             />
@@ -603,6 +587,14 @@ function describeScenarioChanges(
       }
       return out;
     }
+    case 'losing_employment': {
+      const weeks = (params.weeksOut as number) ?? 13;
+      const who = params.who === 'spouse' ? 'Your spouse' : 'You';
+      out.push({ label: 'Out of work', text: `${who}, ${weeks} week${weeks === 1 ? '' : 's'}` });
+      const partTime = params.partTimeWeeklyEarnings as number | undefined;
+      if (partTime) out.push({ label: 'Part-time pay', text: `$${partTime.toLocaleString()}/week` });
+      return out;
+    }
     case 'losing_esi':
       out.push({ label: 'Employer coverage', text: 'ending' });
       return out;
@@ -617,7 +609,15 @@ function getHeroHeadline(events: SelectedEvent[], result: SimulationResult): str
   const subject = describeEvents(events);
   const delta = result.diff?.netIncome ?? 0;
   const amount = `$${Math.abs(Math.round(delta)).toLocaleString()}`;
-  if (delta > 0.5) return `${subject} raises your annual net income by ${amount}.`;
-  if (delta < -0.5) return `${subject} lowers your annual net income by ${amount}.`;
-  return `${subject} leaves your annual net income unchanged.`;
+  if (delta > 0.5) return `${subject} raises your annual net income after health premiums by ${amount}.`;
+  if (delta < -0.5) return `${subject} lowers your annual net income after health premiums by ${amount}.`;
+  return `${subject} leaves your annual net income after health premiums unchanged.`;
+}
+
+// The state after the changes: the last move's destination, if any.
+function stateAfter(household: Household, events: SelectedEvent[]): string {
+  return events.reduce(
+    (state, e) => (e.type === 'moving_states' && e.params.newState ? String(e.params.newState) : state),
+    household.state,
+  );
 }

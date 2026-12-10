@@ -6,6 +6,8 @@ import { Household, US_STATES } from '@/types';
 interface HouseholdWizardProps {
   onComplete: (household: Household) => void;
   onPartialChange?: (partial: Partial<Household>) => void;
+  /** A household to edit: the wizard opens on its last step, filled in. */
+  initial?: Household | null;
 }
 
 type FilingStatus = Household['filingStatus'];
@@ -59,27 +61,35 @@ function MoneyInput({
   );
 }
 
-export default function HouseholdWizard({ onComplete, onPartialChange }: HouseholdWizardProps) {
-  const [step, setStep] = useState(1);
+export default function HouseholdWizard({ onComplete, onPartialChange, initial }: HouseholdWizardProps) {
+  const editing = Boolean(initial);
+  const initialMarried = initial ? isMarriedStatus(initial.filingStatus) : false;
+  const [step, setStep] = useState(editing ? 6 : 1);
 
-  const [state, setState] = useState('');
-  const [year, setYear] = useState(2026);
+  const [state, setState] = useState(initial?.state ?? '');
+  const [year, setYear] = useState(initial?.year ?? 2026);
 
-  const [filingStatus, setFilingStatus] = useState<FilingStatus>('single');
-  const [filingTouched, setFilingTouched] = useState(false);
+  const [filingStatus, setFilingStatus] = useState<FilingStatus>(initial?.filingStatus ?? 'single');
+  const [filingTouched, setFilingTouched] = useState(editing);
 
-  const [age, setAge] = useState<string>('');
-  const [spouseAge, setSpouseAge] = useState<string>('');
+  const [age, setAge] = useState<string>(initial ? String(initial.age) : '');
+  const [spouseAge, setSpouseAge] = useState<string>(
+    initial && initialMarried ? String(initial.spouseAge) : '',
+  );
 
-  const [income, setIncome] = useState<string>('');
-  const [spouseIncome, setSpouseIncome] = useState<string>('');
+  const [income, setIncome] = useState<string>(initial ? String(initial.income) : '');
+  const [spouseIncome, setSpouseIncome] = useState<string>(
+    initial && initialMarried ? String(initial.spouseIncome) : '',
+  );
 
-  const [hasESI, setHasESI] = useState(false);
-  const [spouseHasESI, setSpouseHasESI] = useState(false);
-  const [esiTouched, setEsiTouched] = useState(false);
+  const [hasESI, setHasESI] = useState(initial?.hasESI ?? false);
+  const [spouseHasESI, setSpouseHasESI] = useState(initial?.spouseHasESI ?? false);
+  const [esiTouched, setEsiTouched] = useState(editing);
 
-  const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(null);
-  const [childAges, setChildAges] = useState<Array<number | ''>>([]);
+  const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(
+    initial ? (initial.childAges.length > 0 ? 'yes' : null) : null,
+  );
+  const [childAges, setChildAges] = useState<Array<number | ''>>(initial?.childAges ?? []);
 
   const married = isMarriedStatus(filingStatus);
 

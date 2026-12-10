@@ -1,35 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
-
-const BACKEND_URL = process.env.BACKEND_URL;
+import { backendUrl } from '@/lib/backend';
 
 export async function POST(request: NextRequest) {
-  if (!BACKEND_URL) {
+  const url = backendUrl('simulate');
+  if (!url) {
     return NextResponse.json(
-      { error: 'Backend not configured. Set BACKEND_URL environment variable.' },
-      { status: 503 }
+      { error: 'Backend not configured. Set CROSSROADS_API_URL.' },
+      { status: 503 },
     );
   }
 
   try {
     const body = await request.json();
-
-    // Modal URLs are the endpoint directly, Cloud Run needs /api/simulate suffix
-    const url = BACKEND_URL.includes('modal.run')
-      ? BACKEND_URL
-      : `${BACKEND_URL}/api/simulate`;
-
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Backend request failed');
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.error) {
+      // Validation messages from the backend are written for people; pass them on.
+      return NextResponse.json(
+        { error: result.error || 'Backend request failed' },
+        { status: response.status >= 400 ? response.status : 500 },
+      );
     }
-
-    const result = await response.json();
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to simulate';

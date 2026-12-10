@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import {
-  LineChart,
   Line,
   XAxis,
   YAxis,
@@ -17,6 +16,7 @@ import { Household } from '@/types';
 
 interface CliffCause {
   program: string;
+  label?: string;
   change: number;
 }
 
@@ -25,32 +25,11 @@ interface CliffDataPoint {
   netIncome: number;
   totalTax: number;
   totalBenefits: number;
-  totalCredits: number;
+  netPremiums: number;
   marginalRate: number;
   breakdown: Record<string, number>;
   cliffCauses?: CliffCause[];
 }
-
-// Program name mappings for display
-const PROGRAM_LABELS: Record<string, string> = {
-  snap: 'SNAP',
-  medicaid: 'Medicaid',
-  chip: 'CHIP',
-  earned_income_tax_credit: 'EITC',
-  ctc: 'Child Tax Credit',
-  ccdf: 'Childcare Subsidy',
-  tanf: 'TANF',
-  wic: 'WIC',
-  ssi: 'SSI',
-  premium_tax_credit: 'ACA Premium Credit',
-  income_tax: 'Federal Income Tax',
-  state_income_tax: 'State Income Tax',
-  employee_payroll_tax: 'Payroll Tax',
-  ca_eitc: 'CA EITC',
-  ca_yctc: 'CA Young Child Credit',
-  ny_eitc: 'NY EITC',
-  state_eitc: 'State EITC',
-};
 
 interface CliffChartProps {
   household: Household;
@@ -98,15 +77,15 @@ function CustomTooltip({ active, payload, label }: {
   return (
     <div className="bg-white border border-gray-200 rounded-lg shadow-lg p-4 max-w-xs">
       <p className="font-semibold text-gray-900 mb-2">
-        At {formatCurrency(label || 0)} income
+        At {formatCurrency(label || 0)} of your earnings
       </p>
       <div className="space-y-1.5 text-sm">
         <div className="flex justify-between gap-4">
-          <span className="text-gray-500">Net Income:</span>
+          <span className="text-gray-500">Net income after health premiums:</span>
           <span className="font-medium text-gray-900">{formatCurrency(data.netIncome)}</span>
         </div>
         <div className="flex justify-between gap-4">
-          <span className="text-gray-500">Total Taxes:</span>
+          <span className="text-gray-500">Taxes:</span>
           <span className="font-medium text-gray-900">{formatCurrency(data.totalTax)}</span>
         </div>
         <div className="flex justify-between gap-4">
@@ -114,24 +93,24 @@ function CustomTooltip({ active, payload, label }: {
           <span className="font-medium text-gray-900">{formatCurrency(data.totalBenefits)}</span>
         </div>
         <div className="flex justify-between gap-4">
-          <span className="text-gray-500">Tax Credits:</span>
-          <span className="font-medium text-gray-900">{formatCurrency(data.totalCredits)}</span>
+          <span className="text-gray-500">Health premiums (after credits):</span>
+          <span className="font-medium text-gray-900">{formatCurrency(data.netPremiums)}</span>
         </div>
         <div className="border-t border-gray-100 pt-1.5 mt-1.5">
           <div className="flex justify-between gap-4">
-            <span className="text-gray-500">Marginal Rate:</span>
+            <span className="text-gray-500">Marginal rate:</span>
             <span className={`font-semibold ${marginalRateColor}`}>
               {data.marginalRate.toFixed(0)}%
-              {data.marginalRate > 100 && ' (cliff!)'}
+              {data.marginalRate > 100 && ' (above 100%)'}
             </span>
           </div>
         </div>
         {data.cliffCauses && data.cliffCauses.length > 0 && (
           <div className="border-t border-gray-100 pt-2 mt-2">
-            <p className="text-xs font-medium text-gray-500 mb-1">Changes at this point:</p>
+            <p className="text-xs font-medium text-gray-500 mb-1">Effect on net income at this point:</p>
             {data.cliffCauses.map((cause, idx) => (
               <div key={idx} className="flex justify-between gap-3 text-xs">
-                <span className="text-gray-600">{PROGRAM_LABELS[cause.program] || cause.program}</span>
+                <span className="text-gray-600">{cause.label ?? cause.program}</span>
                 <span className={cause.change < 0 ? 'text-red-600 font-medium' : 'text-green-600 font-medium'}>
                   {cause.change < 0 ? '' : '+'}{formatCurrency(cause.change)}
                 </span>
@@ -273,12 +252,12 @@ export default function CliffChart({ household }: CliffChartProps) {
       {/* Cliff warning */}
       {hasCliffs && (() => {
         // Aggregate cliff causes across all cliff points
-        const causeCounts: Record<string, { total: number; count: number }> = {};
+        const causeCounts: Record<string, { total: number; count: number; label: string }> = {};
         cliffPoints.forEach(point => {
           point.cliffCauses?.forEach(cause => {
-            if (cause.change < 0) { // Only count benefit losses
+            if (cause.change < 0) { // Only rows that lower net income
               if (!causeCounts[cause.program]) {
-                causeCounts[cause.program] = { total: 0, count: 0 };
+                causeCounts[cause.program] = { total: 0, count: 0, label: cause.label ?? cause.program };
               }
               causeCounts[cause.program].total += Math.abs(cause.change);
               causeCounts[cause.program].count += 1;
@@ -304,12 +283,12 @@ export default function CliffChart({ household }: CliffChartProps) {
                 </p>
                 {topCauses.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {topCauses.map(([program]) => (
+                    {topCauses.map(([program, cause]) => (
                       <span
                         key={program}
                         className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700"
                       >
-                        {PROGRAM_LABELS[program] || program}
+                        {cause.label}
                       </span>
                     ))}
                   </div>
@@ -460,8 +439,9 @@ export default function CliffChart({ household }: CliffChartProps) {
         <p className="text-xs text-gray-600">
           {viewMode === 'netIncome' ? (
             <>
-              <strong>Net income</strong> = gross income − taxes + benefits + tax credits.
-              The line shows how much you actually keep as your earnings change.
+              <strong>Net income after health premiums</strong> = earnings and other income + benefits −
+              taxes (after credits) − marketplace premiums (after the premium tax credit and any state help).
+              Only your earnings vary; everything else in the household stays the same.
             </>
           ) : (
             <>

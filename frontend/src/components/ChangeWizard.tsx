@@ -2,27 +2,18 @@
 
 import { useState } from 'react';
 import { Household, LifeEventType, LIFE_EVENTS, US_STATES, SelectedEvent } from '@/types';
+import { getAvailableEvents, isMarried } from '@/lib/events';
 
 interface ChangeWizardProps {
   household: Household;
   onApply: (events: SelectedEvent[]) => void;
+  /** Return to the household questions. */
+  onBack?: () => void;
 }
 
-function isMarried(h: Household) {
-  return h.filingStatus === 'married_jointly' || h.filingStatus === 'married_separately';
-}
-
-// Events that make sense for this household. Marriage is hidden for married
-// filers, divorce for single filers, and losing employer coverage when
-// nobody has it.
-function getAvailableEvents(h: Household): typeof LIFE_EVENTS {
-  return LIFE_EVENTS.filter((e) => {
-    if (e.type === 'getting_married') return !isMarried(h);
-    if (e.type === 'divorce') return isMarried(h);
-    if (e.type === 'losing_esi') return h.hasESI || h.spouseHasESI;
-    return true;
-  });
-}
+/** Claim month: the current month in the rules year, else December. */
+export const claimMonth = (year: number, today: Date = new Date()): number =>
+  today.getFullYear() === year ? today.getMonth() + 1 : 12;
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -61,7 +52,7 @@ function inputClass() {
   return 'w-full text-base border border-gray-200 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-[#319795]/30 focus:border-[#319795] bg-white';
 }
 
-export default function ChangeWizard({ household, onApply }: ChangeWizardProps) {
+export default function ChangeWizard({ household, onApply, onBack }: ChangeWizardProps) {
   const [step, setStep] = useState<1 | 2>(1);
   const [eventType, setEventType] = useState<LifeEventType | null>(null);
   // Events already configured via "Add another change"; applied in order
@@ -89,6 +80,19 @@ export default function ChangeWizard({ household, onApply }: ChangeWizardProps) 
   const [newIncome, setNewIncome] = useState(String(household.income));
   const [newSpouseIncome, setNewSpouseIncome] = useState(String(household.spouseIncome ?? 0));
 
+  // losing_employment
+  const defaultWho = household.income > 0 || !married ? 'you' : 'spouse';
+  const [jobWho, setJobWho] = useState<'you' | 'spouse'>(defaultWho);
+  const [weeksOut, setWeeksOut] = useState(13);
+  const [payVaried, setPayVaried] = useState(false);
+  const [quarters, setQuarters] = useState<string[]>([]);
+  const [partTimePay, setPartTimePay] = useState('');
+  const [partTimeHours, setPartTimeHours] = useState('');
+  const [weeksWorked, setWeeksWorked] = useState('');
+  const [hoursPerWeek, setHoursPerWeek] = useState('40');
+  const jobPay = jobWho === 'spouse' ? household.spouseIncome ?? 0 : household.income;
+  const jobHasESI = jobWho === 'spouse' ? household.spouseHasESI : household.hasESI;
+
   const events = getAvailableEvents(household);
 
   function resetEventFields() {
@@ -101,6 +105,18 @@ export default function ChangeWizard({ household, onApply }: ChangeWizardProps) 
     setNewState('');
     setNewIncome(String(household.income));
     setNewSpouseIncome(String(household.spouseIncome ?? 0));
+    setJobWho(defaultWho);
+    setWeeksOut(13);
+    setPayVaried(false);
+    setQuarters([]);
+    setPartTimePay('');
+    setPartTimeHours('');
+    setWeeksWorked('');
+    setHoursPerWeek('40');
+  }
+
+  function startQuarters(pay: number) {
+    setQuarters(Array(4).fill(String(Math.round(pay / 4))));
   }
 
   function pickEvent(t: LifeEventType) {
@@ -130,6 +146,19 @@ export default function ChangeWizard({ household, onApply }: ChangeWizardProps) 
         if (married) params.newSpouseIncome = parseInt(newSpouseIncome, 10) || 0;
         return params;
       }
+      case 'losing_employment': {
+        const params: Record<string, unknown> = {
+          who: jobWho,
+          weeksOut,
+          claimMonth: claimMonth(household.year),
+        };
+        if (payVaried) params.quarterlyWages = quarters.map((q) => parseInt(q, 10) || 0);
+        if (partTimePay) params.partTimeWeeklyEarnings = parseInt(partTimePay, 10) || 0;
+        if (partTimeHours) params.partTimeWeeklyHours = parseInt(partTimeHours, 10) || 0;
+        if (weeksWorked) params.weeksWorked = parseInt(weeksWorked, 10);
+        if (hoursPerWeek && hoursPerWeek !== '40') params.hoursPerWeek = parseInt(hoursPerWeek, 10) || 40;
+        return params;
+      }
       case 'losing_esi':
         return {};
       default:
@@ -150,6 +179,13 @@ export default function ChangeWizard({ household, onApply }: ChangeWizardProps) 
         return newState !== '' && newState !== household.state;
       case 'getting_married':
         return spouseAge !== '' && parseInt(spouseAge, 10) >= 18;
+      case 'losing_employment': {
+        if (jobPay <= 0 || weeksOut < 1 || weeksOut > 52) return false;
+        if (payVaried && quarters.reduce((sum, q) => sum + (parseInt(q, 10) || 0), 0) <= 0) return false;
+        const worked = weeksWorked === '' ? null : parseInt(weeksWorked, 10);
+        if (worked !== null && (isNaN(worked) || worked < 0 || worked > 52)) return false;
+        return true;
+      }
       case 'having_baby':
       case 'divorce':
       case 'losing_esi':
@@ -246,20 +282,28 @@ export default function ChangeWizard({ household, onApply }: ChangeWizardProps) 
                   key={opt.type}
                   type="button"
                   onClick={() => pickEvent(opt.type)}
-                  className="text-left rounded-xl border-2 border-gray-200 hover:border-[#319795] hover:bg-[#E6FFFA]/50 p-4 transition-all"
+                  disabled={Boolean(opt.unavailable)}
+                  className="text-left rounded-xl border-2 border-gray-200 enabled:hover:border-[#319795] enabled:hover:bg-[#E6FFFA]/50 disabled:opacity-60 disabled:cursor-not-allowed p-4 transition-all"
                 >
                   <div className="text-sm font-semibold text-gray-900 mb-1">{opt.label}</div>
-                  <div className="text-xs text-gray-500 leading-snug">{opt.description}</div>
+                  <div className="text-xs text-gray-500 leading-snug">{opt.unavailable ?? opt.description}</div>
                 </button>
               ))}
             </div>
-            {queued.length > 0 && (
-              <div className="flex justify-end mt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-6">
+              {onBack ? (
+                <button type="button" onClick={onBack} className="btn btn-ghost">
+                  Back
+                </button>
+              ) : (
+                <span />
+              )}
+              {queued.length > 0 && (
                 <button type="button" onClick={run} className="btn btn-primary">
                   Run scenario ({queued.length} change{queued.length > 1 ? 's' : ''})
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </>
         )}
 
@@ -446,6 +490,158 @@ export default function ChangeWizard({ household, onApply }: ChangeWizardProps) 
                 </>
               )}
 
+              {eventType === 'losing_employment' && (
+                <>
+                  {married && household.spouseIncome > 0 && household.income > 0 && (
+                    <div className="max-w-xs">
+                      <FieldLabel>Who loses their job?</FieldLabel>
+                      <select
+                        value={jobWho}
+                        onChange={(e) => {
+                          setJobWho(e.target.value as 'you' | 'spouse');
+                          setPayVaried(false);
+                        }}
+                        className={inputClass()}
+                      >
+                        <option value="you">You</option>
+                        <option value="spouse">Your spouse</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="max-w-md">
+                    <label htmlFor="weeks-out" className="block">
+                      <FieldLabel>Weeks out of work: {weeksOut}</FieldLabel>
+                    </label>
+                    <input
+                      id="weeks-out"
+                      type="range"
+                      min={1}
+                      max={52}
+                      value={weeksOut}
+                      onChange={(e) => setWeeksOut(parseInt(e.target.value, 10))}
+                      className="w-full accent-[#319795]"
+                    />
+                    <p className="mt-1 text-xs text-gray-500">
+                      The year assumes a return to the same pay (
+                      ${jobPay.toLocaleString()} a year) after this many weeks.
+                    </p>
+                  </div>
+                  <div>
+                    <FieldLabel>Pay over the past year</FieldLabel>
+                    <div className="flex flex-wrap gap-4 text-sm text-gray-700">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="pay-pattern"
+                          checked={!payVaried}
+                          onChange={() => setPayVaried(false)}
+                        />
+                        About the same each month
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="pay-pattern"
+                          checked={payVaried}
+                          onChange={() => {
+                            setPayVaried(true);
+                            if (quarters.length !== 4) startQuarters(jobPay);
+                          }}
+                        />
+                        It varied (enter by quarter)
+                      </label>
+                    </div>
+                    {payVaried && (
+                      <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-2xl">
+                        {quarters.map((q, i) => (
+                          <div key={i}>
+                            <div className="text-xs text-gray-500 mb-1">
+                              {['Oldest quarter', 'Second', 'Third', 'Most recent'][i]}
+                            </div>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label={`Quarter ${i + 1} wages`}
+                              value={q}
+                              onChange={(e) => {
+                                const next = [...quarters];
+                                next[i] = e.target.value.replace(/[^0-9]/g, '');
+                                setQuarters(next);
+                              }}
+                              className={inputClass()}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-1.5 text-xs text-gray-500">
+                      States set the benefit from wages in a base period, usually the first four of the last
+                      five completed calendar quarters.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+                    <div>
+                      <FieldLabel>Part-time pay per week (if any)</FieldLabel>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={partTimePay}
+                        onChange={(e) => setPartTimePay(e.target.value.replace(/[^0-9]/g, ''))}
+                        placeholder="0"
+                        className={inputClass()}
+                      />
+                      <p className="mt-1 text-xs text-gray-500">Most states reduce the weekly benefit for earnings.</p>
+                    </div>
+                    <div>
+                      <FieldLabel>Part-time hours per week</FieldLabel>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={partTimeHours}
+                        onChange={(e) => setPartTimeHours(e.target.value.replace(/[^0-9]/g, ''))}
+                        placeholder="0"
+                        className={inputClass()}
+                      />
+                      <p className="mt-1 text-xs text-gray-500">Used in New York and Utah.</p>
+                    </div>
+                  </div>
+                  <details className="text-sm text-gray-700">
+                    <summary className="cursor-pointer font-medium text-[#2C7A7B]">More about the job</summary>
+                    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+                      <div>
+                        <FieldLabel>Weeks worked in the past year</FieldLabel>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={weeksWorked}
+                          onChange={(e) => setWeeksWorked(e.target.value.replace(/[^0-9]/g, ''))}
+                          placeholder="13 per quarter with pay"
+                          className={inputClass()}
+                        />
+                        <p className="mt-1 text-xs text-gray-500">Used in New Jersey, Ohio and Pennsylvania.</p>
+                      </div>
+                      <div>
+                        <FieldLabel>Usual hours per week</FieldLabel>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={hoursPerWeek}
+                          onChange={(e) => setHoursPerWeek(e.target.value.replace(/[^0-9]/g, ''))}
+                          className={inputClass()}
+                        />
+                        <p className="mt-1 text-xs text-gray-500">Used in Oregon and Washington.</p>
+                      </div>
+                    </div>
+                  </details>
+                  {jobHasESI && (
+                    <p className="text-xs text-gray-500">
+                      Employer health coverage is left as it is. To model it ending, add Losing health insurance
+                      as another change.
+                    </p>
+                  )}
+                </>
+              )}
+
               {eventType === 'losing_esi' && (
                 <p className="text-sm text-gray-600">
                   Employer health insurance ends for everyone who has it. Click Run scenario to
@@ -486,6 +682,7 @@ function getStep2Heading(eventType: LifeEventType): string {
     case 'divorce': return 'A few details about the split';
     case 'moving_states': return 'Where are you moving?';
     case 'changing_income': return "What's the new income?";
+    case 'losing_employment': return 'About the job loss';
     case 'losing_esi': return 'Confirm';
   }
 }

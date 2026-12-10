@@ -16,6 +16,7 @@ export type LifeEventType =
   | 'moving_states'
   | 'getting_married'
   | 'changing_income'
+  | 'losing_employment'
   | 'divorce'
   | 'losing_esi';
 
@@ -32,47 +33,83 @@ export interface SelectedEvent {
   params: Record<string, unknown>;
 }
 
+// Income, benefit, tax and health rows sum to net income (inNet); credit
+// rows are already inside the tax rows and are shown for information.
+export type MetricCategory = 'income' | 'benefit' | 'tax' | 'health' | 'credit' | 'state_credit';
+
 export interface BenefitMetric {
   name: string;
   label: string;
   before: number;
   after: number;
-  category: 'income' | 'tax' | 'benefit' | 'credit' | 'state_credit' | 'state_benefit';
+  category: MetricCategory;
   priority: 1 | 2; // 1 = primary (always shown), 2 = secondary (in "More" tab)
+  inNet: boolean;
 }
 
-export interface PersonHealthcare {
+export type CoverageType =
+  | 'employer'
+  | 'medicaid'
+  | 'chip'
+  | 'basic_health_program'
+  | 'marketplace'
+  | 'medicare'
+  | 'other';
+
+export interface PersonCoverage {
   index: number;
   label: string; // "You", "Spouse", "Child 1", etc.
-  coverage: 'ESI' | 'Medicaid' | 'CHIP' | 'Marketplace' | null;
+  coverage: CoverageType;
 }
 
-export interface HealthcareCoverage {
-  people: PersonHealthcare[];
-  summary: Record<string, string[]>; // e.g., { "Medicaid": ["You", "Child 1"], "CHIP": ["Child 2"] }
-  has_ptc: boolean;
+export interface HealthPremiums {
+  marketplacePremiums: number;
+  premiumTaxCredit: number;
+  statePremiumAssistance: number;
+  netPremiums: number;
+}
+
+export interface ScenarioTotals {
+  netIncome: number; // after health premiums
+  netIncomeBeforeHealth: number;
+  marketIncome: number;
+  totalTax: number; // after credits, excluding the premium tax credit
+  totalBenefits: number;
+  healthPremiums: HealthPremiums;
+  coverage: PersonCoverage[];
+}
+
+export interface UnemploymentEstimate {
+  eligible: boolean;
+  weeklyBenefit: number;
+  benefitWeeks: number;
+  waitingWeeks: number;
+  lastPaidWeek: number;
+  maximumBenefit: number;
+  state: string;
+  stateName: string;
+  memberIndex: number;
+  weeksOutOfWork: number;
+  benefitForWeeksOut: number;
+  previousWeeklyWage: number;
+  replacementRate: number | null;
+  cumulativeByWeek: number[];
 }
 
 export interface SimulationResult {
-  before: {
-    netIncome: number;
-    totalTax: number;
-    totalBenefits: number;
-    metrics: BenefitMetric[];
-  };
-  after: {
-    netIncome: number;
-    totalTax: number;
-    totalBenefits: number;
-    metrics: BenefitMetric[];
-  };
+  before: ScenarioTotals;
+  after: ScenarioTotals;
   diff: {
     netIncome: number;
+    netIncomeBeforeHealth: number;
     totalTax: number;
     totalBenefits: number;
+    netPremiums: number;
   };
-  healthcareBefore?: HealthcareCoverage;
-  healthcareAfter?: HealthcareCoverage;
+  metrics: BenefitMetric[];
+  unemployment: UnemploymentEstimate[];
+  event: { name: string; description: string };
+  model: { policyengineUs: string; year: number };
 }
 
 export const LIFE_EVENTS: LifeEvent[] = [
@@ -99,7 +136,12 @@ export const LIFE_EVENTS: LifeEvent[] = [
   {
     type: 'changing_income',
     label: 'Changing income',
-    description: 'A raise, a pay cut, or a job change',
+    description: 'A raise or a pay cut',
+  },
+  {
+    type: 'losing_employment',
+    label: 'Losing employment',
+    description: 'Out of work for a while, with unemployment insurance',
   },
   {
     type: 'losing_esi',
