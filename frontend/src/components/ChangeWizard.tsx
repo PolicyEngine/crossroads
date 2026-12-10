@@ -522,8 +522,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       className="w-full accent-[#319795]"
                     />
                     <p className="mt-1 text-xs text-gray-500">
-                      The year assumes a return to the same pay (
-                      ${jobPay.toLocaleString()} a year) after this many weeks.
+                      The year assumes a return to the same pay (${jobPay.toLocaleString()} a year)
+                      after this many weeks.
                     </p>
                   </div>
                   <div>
