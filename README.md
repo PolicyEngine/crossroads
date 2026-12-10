@@ -1,48 +1,119 @@
 # Crossroads
 
-Simulate how life events—having a baby, moving, changing jobs, getting married—affect your taxes and benefits.
+Crossroads shows how a life change, such as having a baby, moving, losing a job or losing employer health coverage, changes a household's taxes, benefits and health premiums. It runs [PolicyEngine US](https://github.com/PolicyEngine/policyengine-us) for one household before and after the change.
 
-## Installation
+- `crossroads/`: the Python package (households, life events, comparisons, the request service)
+- `modal_app.py`: the production API on Modal
+- `crossroads/api.py`: the same API on Flask, for local development
+- `frontend/`: the Next.js site
+
+## Model pins
+
+The package, the Modal image and CI install policyengine-us at an exact commit. The pin lives in three places, which `tests/test_config.py` keeps in sync:
+
+- `crossroads/config.py` (`POLICYENGINE_US_SHA`, `POLICYENGINE_US_VERSION`, `POLICYENGINE_CORE_PIN`)
+- `pyproject.toml`
+- `modal_app.py`
+
+To move the pin, change all three, run the tests, and update `UI_PENDING_STATES` and `UI_YEARS` in `crossroads/config.py` and `frontend/src/lib/states.ts` if the model's unemployment insurance coverage changed.
+
+## Python quick start
 
 ```bash
-pip install crossroads
+uv venv --python 3.12 && source .venv/bin/activate
+uv pip install -e ".[dev]"
 ```
-
-## Quick Start
 
 ```python
 from crossroads import Household, Person, compare
-from crossroads.events import NewChild
+from crossroads.events import LosingEmployment
 
-# Define a household
 household = Household(
     state="CA",
-    county="Los Angeles County",  # Required for ACA premium calculations
-    members=[Person(age=30, employment_income=50000)],
+    county="Los Angeles County",  # optional; sets the marketplace rating area
+    members=[Person(age=50, employment_income=40_000)],
 )
 
-# Simulate having a baby
-result = compare(household, NewChild())
+result = compare(household, LosingEmployment(weeks_out_of_work=39))
 
-print(f"Net income change: ${result.net_income_change:,.2f}")
-print(f"New benefits: {result.new_benefits}")
-
-# Get JSON-serializable output for APIs
-api_response = result.to_dict()
+print(result.after["netIncome"] - result.before["netIncome"])  # after health premiums
+print(result.unemployment[0]["weeklyBenefit"])
 ```
 
-## Supported Life Events
+Without a county, marketplace premiums use the state's first county in the model.
 
-- **NewChild**: Adding a child to the household
-- **Pregnancy**: Becoming pregnant (triggers Medicaid pregnancy coverage)
-- **Move**: Relocating to a different state
-- **Marriage**: Combining two households
-- **Divorce**: Separating households
-- **JobChange**: Changing employment income
-- **Unemployment**: Job loss with unemployment compensation
-- **Retirement**: Transitioning from employment to Social Security
-- **MedicareTransition**: Turning 65 and becoming Medicare-eligible
-- **ChildAgingOut**: Child reaching age thresholds (18/19/26) for program eligibility
+## Life events
+
+| Event | What it changes |
+| --- | --- |
+| `IncomeChange` | The head's and spouse's annual earnings |
+| `LosingEmployment` | Weeks without pay for one earner, with state unemployment insurance estimated from the state's benefit formula and the wages given; optional part-time pay. Employer coverage is unchanged. |
+| `LosingESI` | Ends employer coverage for the head, the spouse or both; children lose it when no adult keeps it |
+| `NewChild` | Adds one to three newborns |
+| `Marriage`, `Divorce` | Combines or splits households |
+| `Move` | Moves to another state |
+| `Pregnancy`, `JobChange`, `Unemployment`, `Retirement`, `MedicareTransition`, `ChildAgingOut` | Available in the package, not offered on the site |
+
+`Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 tax year in every state except Connecticut, Delaware, Hawaii, Montana, Nevada and West Virginia, whose rules are not in the pinned model yet.
+
+## What the results count
+
+- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help. The premium tax credit is netted against premiums, not counted as a tax credit.
+- **Medicaid and CHIP** are not given a dollar value. Moving from a marketplace plan to Medicaid shows as the premium saved, not as a loss of the tax credit.
+- **Employer coverage** (`has_esi`) makes the person ineligible for the premium tax credit. Employer plan premiums and COBRA are not modeled.
+- Tax credits are listed for reference but are already inside the tax rows.
+
+## API
+
+Both the Modal app and the Flask app take the same JSON.
+
+| Modal | Flask | |
+| --- | --- | --- |
+| `POST /simulate` | `POST /api/simulate` | Before and after for one household and up to five changes |
+| `POST /cliff` | `POST /api/cliff` | Net income across a range of the head's earnings |
+| `GET /health` | `GET /api/health` | Status and the policyengine-us version |
+
+```json
+{
+  "household": {
+    "state": "CA", "year": 2026, "filingStatus": "single", "age": 50,
+    "income": 40000, "hasESI": false, "childAges": []
+  },
+  "lifeEvents": [
+    { "type": "losing_employment", "params": { "who": "you", "weeksOut": 39 } }
+  ]
+}
+```
+
+The response holds `before`, `after`, `diff`, `metrics` (one row per income, benefit, tax, credit and premium line, with `inNet` marking rows inside net income), `unemployment` (one estimate per job loss) and `model` (`policyengineUs`, `year`). Validation errors return status 400 with `{"error": "..."}`. The API stores nothing; the Modal app keeps an in-memory cache keyed by the request and the model version.
+
+## Local development
+
+```bash
+# API on port 8080
+PYTHONPATH=. python -m crossroads.api
+
+# Site on port 3000, pointed at the local API
+cd frontend
+npm ci
+CROSSROADS_API_URL=http://localhost:8080/api npm run dev
+```
+
+`CROSSROADS_API_URL` is the API's base URL; the site adds `/simulate` or `/cliff`. The older `BACKEND_URL` variable still works.
+
+## Tests
+
+```bash
+pytest -q                  # Python, with the pinned model (about 2 minutes)
+cd frontend && npm test    # frontend helpers
+```
+
+CI runs both, plus lint, type checks and a production build of the site.
+
+## Deploying
+
+1. API: `modal deploy modal_app.py` deploys the `crossroads-api` app. Deploy before merging any change to the request or response.
+2. Site: Vercel builds `frontend/` from `main`. Set `CROSSROADS_API_URL` to the Modal app's URL.
 
 ## License
 
