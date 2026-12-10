@@ -19,6 +19,7 @@ class NewChild(LifeEvent):
     """
 
     age: int = 0
+    count: int = 1  # 2 for twins, 3 for triplets
 
     @property
     def name(self) -> str:
@@ -31,8 +32,10 @@ class NewChild(LifeEvent):
     def apply(self, household: Household) -> Household:
         """Add a new child to the household."""
         new_household = household.copy()
-        new_child = Person(age=self.age)
-        new_household.add_member(new_child)
+        # A child joins an adult's employer plan when one has employer coverage.
+        family_esi = any(m.has_esi for m in new_household.adults)
+        for _ in range(self.count):
+            new_household.add_member(Person(age=self.age, has_esi=family_esi))
         return new_household
 
     def validate(self, household: Household) -> list[str]:
@@ -44,4 +47,6 @@ class NewChild(LifeEvent):
             errors.append("Child age cannot be negative")
         if self.age >= 18:
             errors.append("New child must be under 18")
+        if not 1 <= self.count <= 3:
+            errors.append("Number of children must be between 1 and 3")
         return errors

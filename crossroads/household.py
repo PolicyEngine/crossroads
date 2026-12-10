@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass, field
 from typing import Any
+
+from .config import YEAR
 
 
 @dataclass
@@ -32,9 +35,19 @@ class Person:
         }
         if self.is_pregnant:
             result["is_pregnant"] = {year: True}
-        # Note: has_esi is tracked on the Person object for healthcare coverage
-        # display, but not passed to PolicyEngine (no such variable exists)
+        # Employer coverage bars the premium tax credit and takes the person
+        # out of the marketplace (policyengine-us is_aca_eshi_eligible).
+        result["has_esi"] = {year: self.has_esi}
         return result
+
+
+def county_code(county: str, state: str) -> str:
+    """policyengine-us's county code: "Los Angeles County" in CA becomes
+    LOS_ANGELES_COUNTY_CA. Codes pass through unchanged."""
+    if re.fullmatch(r"[A-Z0-9_]+_[A-Z]{2}", county):
+        return county
+    name = re.sub(r"[^A-Z0-9]+", "_", county.upper()).strip("_")
+    return f"{name}_{state.upper()}"
 
 
 @dataclass
@@ -48,7 +61,7 @@ class Household:
 
     state: str
     members: list[Person] = field(default_factory=list)
-    year: int = 2024
+    year: int = YEAR
     county: str | None = None  # County name for ACA SLCSP lookups
     zip_code: str | None = None  # ZIP code for more precise geographic targeting
 
@@ -75,7 +88,7 @@ class Household:
             data: Dictionary with keys:
                 - state: Two-letter state code
                 - members: List of person dictionaries
-                - year: Optional tax year (default 2024)
+                - year: Optional rules year (default config.YEAR)
 
         Returns:
             A new Household instance
@@ -86,7 +99,7 @@ class Household:
         return cls(
             state=data["state"],
             members=members,
-            year=data.get("year", 2024),
+            year=data.get("year", YEAR),
             county=data.get("county"),
             zip_code=data.get("zip_code"),
         )
@@ -139,7 +152,7 @@ class Household:
             "state_code": {self.year: self.state},
         }
         if self.county:
-            household_dict["county"] = {self.year: self.county}
+            household_dict["county"] = {self.year: county_code(self.county, self.state)}
         if self.zip_code:
             household_dict["zip_code"] = {self.year: self.zip_code}
 

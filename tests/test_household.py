@@ -3,6 +3,7 @@
 import pytest
 
 from crossroads import Household, Person
+from crossroads.config import YEAR
 
 
 class TestPerson:
@@ -112,8 +113,8 @@ class TestHousehold:
 
         # Check household details
         hh = situation["households"]["household"]
-        assert hh["state_code"] == {2024: "CA"}
-        assert hh["county"] == {2024: "Los Angeles County"}
+        assert hh["state_code"] == {YEAR: "CA"}
+        assert hh["county"] == {YEAR: "LOS_ANGELES_COUNTY_CA"}
 
     def test_household_copy(self):
         """Household.copy() creates a deep copy."""

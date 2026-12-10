@@ -3,7 +3,9 @@
 from .base import LifeEvent
 from .child_aging_out import AgingOutType, ChildAgingOut
 from .divorce import Divorce
+from .income_change import IncomeChange
 from .job_change import JobChange
+from .losing_employment import LosingEmployment
 from .losing_esi import ESILossType, LosingESI
 from .marriage import Marriage
 from .medicare_transition import MedicareTransition
@@ -18,8 +20,10 @@ __all__ = [
     "ChildAgingOut",
     "Divorce",
     "ESILossType",
+    "IncomeChange",
     "JobChange",
     "LifeEvent",
+    "LosingEmployment",
     "LosingESI",
     "Marriage",
     "MedicareTransition",

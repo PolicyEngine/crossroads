@@ -1,0 +1,78 @@
+"""Request handling: frontend fields to households and events, and the response."""
+
+import pytest
+
+from crossroads import service
+from crossroads.events import Divorce, IncomeChange, LosingEmployment, NewChild
+
+HOUSEHOLD = {"state": "CA", "filingStatus": "married_jointly", "age": 35, "spouseAge": 33,
+             "income": 60_000, "spouseIncome": 30_000, "childAges": [4, 9], "year": 2026,
+             "hasESI": True, "spouseHasESI": False}
+
+
+def test_household_fields():
+    h = service.create_household_from_request(HOUSEHOLD)
+    assert [m.age for m in h.members] == [35, 33, 4, 9]
+    assert h.members[0].is_tax_unit_head and h.members[1].is_tax_unit_spouse
+    # Children are on the employer plan of the adult who has one.
+    assert [m.has_esi for m in h.members] == [True, False, True, True]
+
+
+@pytest.mark.parametrize("bad", [
+    {"state": "ZZ"}, {"age": 200}, {"income": -1}, {"childAges": [30]},
+    {"childAges": list(range(11))},
+])
+def test_bad_households_rejected(bad):
+    with pytest.raises(ValueError):
+        service.create_household_from_request({**HOUSEHOLD, **bad})
+
+
+def test_events_read_their_parameters():
+    h = service.create_household_from_request(HOUSEHOLD)
+    baby = service.create_event_from_request("having_baby", {"numBabies": 2}, h)
+    assert isinstance(baby, NewChild) and len(baby.apply(h).members) == 6
+    divorce = service.create_event_from_request("divorce", {"childrenKeeping": 1}, h)
+    assert isinstance(divorce, Divorce)
+    assert [m.age for m in divorce.apply(h).members] == [35, 4]
+    income = service.create_event_from_request("changing_income", {"newIncome": 70_000}, h)
+    assert isinstance(income, IncomeChange)
+    assert income.apply(h).members[0].employment_income == 70_000
+    job = service.create_event_from_request(
+        "losing_employment", {"who": "spouse", "weeksOut": 20, "partTimeWeeklyEarnings": 100}, h)
+    assert isinstance(job, LosingEmployment)
+    assert job.member_index == 1 and job.weeks_out_of_work == 20
+    assert job.part_time_weekly_earnings == 100
+
+
+def test_unknown_event_is_an_error():
+    assert service.simulate({"household": HOUSEHOLD, "lifeEvent": {"type": "winning_lottery"}}) == {
+        "error": "Unknown event type: winning_lottery"}
+
+
+def test_missing_event_is_an_error():
+    assert "error" in service.simulate({"household": HOUSEHOLD})
+
+
+def test_pending_state_message():
+    r = service.simulate({"household": {**HOUSEHOLD, "state": "MT"},
+                          "lifeEvent": {"type": "losing_employment", "params": {}}})
+    assert r == {"error": "Unemployment insurance for Montana is not modeled yet"}
+
+
+def test_response_adds_up():
+    pytest.importorskip("policyengine_us")
+    r = service.simulate({"household": HOUSEHOLD, "lifeEvents": [
+        {"type": "losing_employment", "params": {"who": "you", "weeksOut": 26}},
+        {"type": "losing_esi", "params": {}},
+    ]})
+    assert "error" not in r, r.get("error")
+    assert r["model"]["policyengineUs"]
+    assert len(r["unemployment"]) == 1
+    for side in ("before", "after"):
+        in_net = sum(
+            (m[side] if m["category"] in ("income", "benefit") else -m[side])
+            for m in r["metrics"] if m["inNet"]
+        )
+        assert in_net == pytest.approx(r[side]["netIncome"], abs=0.5)
+    assert [c["coverage"] for c in r["before"]["coverage"]][:1] == ["employer"]
+    assert r["after"]["coverage"][0]["coverage"] != "employer"

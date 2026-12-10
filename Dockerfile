@@ -1,20 +1,18 @@
-FROM python:3.11-slim
+# Local or self-hosted API (production runs modal_app.py on Modal).
+FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install system dependencies
+# gcc for wheels that build from source; git for the policyengine-us git pin.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+    gcc git \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy and install Python dependencies
-COPY pyproject.toml .
+COPY pyproject.toml README.md ./
 COPY crossroads/ crossroads/
 
 RUN pip install --no-cache-dir -e .
 
-# Expose port
 EXPOSE 8080
 
-# Run the API
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "crossroads.api:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--timeout", "300", "crossroads.api:app"]

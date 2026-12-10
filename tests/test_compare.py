@@ -5,6 +5,7 @@ import json
 import pytest
 
 from crossroads import Household, Person, compare
+from crossroads.config import YEAR
 from crossroads.events import (
     ChildAgingOut,
     Divorce,
@@ -86,7 +87,7 @@ class TestCompareMove:
         """Move should change the state in the situation."""
         result = compare(single_adult_household, Move(new_state="TX"))
         after_state = result.after_situation["households"]["household"]["state_code"]
-        assert after_state[2024] == "TX"
+        assert after_state[YEAR] == "TX"
 
 
 class TestCompareMarriage:
