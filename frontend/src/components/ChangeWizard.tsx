@@ -98,6 +98,12 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
   // Each change type once: links key a change's settings by its type.
   const events = getAvailableEvents(household).filter((e) => !queued.some((q) => q.type === e.type));
+  // A move needs a new state, county or, in Los Angeles County, ZIP code.
+  const samePlace =
+    newCounty !== '' &&
+    newState === household.state &&
+    newCounty === (household.county ?? '') &&
+    (newCounty !== LA_COUNTY || newZip === (household.zipCode ?? ''));
 
   function resetEventFields() {
     setNumBabies(1);
@@ -106,7 +112,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setSpouseHasESI(false);
     setSpouseChildAges([]);
     setChildrenKeeping(household.childAges.length);
-    setNewState('');
+    setNewState(household.state);
     setNewCounty('');
     setNewZip('');
     setNewIncome(String(household.income));
@@ -183,7 +189,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         return changedSelf || changedSpouse;
       }
       case 'moving_states':
-        return newState !== '' && newState !== household.state && newCounty !== '';
+        return newState !== '' && newCounty !== '' && !samePlace;
       case 'getting_married':
         return spouseAge !== '' && parseInt(spouseAge, 10) >= 18;
       case 'losing_employment': {
@@ -461,7 +467,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
               {eventType === 'moving_states' && (
                 <div className="max-w-sm">
-                  <FieldLabel>New state</FieldLabel>
+                  <FieldLabel>State</FieldLabel>
                   <select
                     aria-label="New state"
                     value={newState}
@@ -474,7 +480,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                     className={inputClass()}
                   >
                     <option value="" disabled>Select a state</option>
-                    {US_STATES.filter((s) => s.code !== household.state).map((s) => (
+                    {US_STATES.map((s) => (
                       <option key={s.code} value={s.code}>{s.name}</option>
                     ))}
                   </select>
@@ -490,6 +496,9 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       }}
                       onZipChange={setNewZip}
                     />
+                    {samePlace && (
+                      <p className="text-xs text-gray-500">This is where you live now. Pick a different county or state.</p>
+                    )}
                   </div>
                 </div>
               )}

@@ -260,7 +260,7 @@ class TestValidationErrors:
         with pytest.raises(ValueError, match="Invalid member index"):
             compare(single_adult_household, JobChange(member_index=5))
 
-    def test_move_same_state_raises(self, single_adult_household):
-        """Moving to the same state should raise ValueError."""
-        with pytest.raises(ValueError, match="same as current"):
+    def test_move_to_the_same_place_raises(self, single_adult_household):
+        """Moving to the same state and county should raise ValueError."""
+        with pytest.raises(ValueError, match="same as the current one"):
             compare(single_adult_household, Move(new_state="CA"))

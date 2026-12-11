@@ -53,8 +53,3 @@ export function coverageName(coverage: CoverageType, state: string): string {
       return 'Not modeled';
   }
 }
-
-export function citation(args: { url: string; version: string; year: number; accessed: Date }): string {
-  const date = args.accessed.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-  return `PolicyEngine, "Crossroads" (policyengine-us ${args.version}, ${args.year} rules), accessed ${date}, ${args.url}.`;
-}

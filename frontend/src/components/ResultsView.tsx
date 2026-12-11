@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { BenefitMetric, Household, PersonCoverage, SimulationResult } from '@/types';
-import { citation, coverageName, formatChange, formatCurrency, noPremiumCoverage } from '@/lib/format';
+import { coverageName, formatChange, formatCurrency, noPremiumCoverage } from '@/lib/format';
 import CliffChart from './CliffChart';
 import UnemploymentPanel from './UnemploymentPanel';
 import {
@@ -12,7 +12,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer,
   Cell,
 } from 'recharts';
@@ -143,50 +142,6 @@ function CoverageCard({
   );
 }
 
-const truncateLabel = (label: string, maxLength = 22) =>
-  label.length <= maxLength ? label : label.substring(0, maxLength - 1) + '…';
-
-function ComparisonChart({ metrics }: { metrics: BenefitMetric[] }) {
-  const chartData = metrics
-    .filter((m) => m.before !== 0 || m.after !== 0)
-    .map((m) => ({ name: m.label, Before: signed(m, m.before), After: signed(m, m.after) }));
-  return (
-    <div className="card p-6">
-      <h3 className="text-base font-semibold text-gray-900 mb-1">Before and after</h3>
-      <p className="text-xs text-gray-500 mb-4">Taxes and health premiums are shown as negative amounts.</p>
-      {chartData.length === 0 ? (
-        <p className="text-gray-500 text-center py-8">No amounts to show</p>
-      ) : (
-        <div style={{ height: Math.max(280, chartData.length * 40) }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} layout="vertical" margin={{ top: 5, right: 20, left: 20, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis
-                type="number"
-                tickFormatter={(value) => `${value < 0 ? '−' : ''}$${Math.abs(value / 1000).toFixed(0)}k`}
-                tick={{ fontSize: 12, fill: '#6b7280' }}
-                axisLine={{ stroke: '#e5e7eb' }}
-              />
-              <YAxis
-                type="category"
-                dataKey="name"
-                width={150}
-                tick={{ fontSize: 11, fill: '#374151' }}
-                axisLine={{ stroke: '#e5e7eb' }}
-                tickFormatter={(value) => truncateLabel(value)}
-              />
-              <Tooltip formatter={(value) => formatCurrency(value as number)} />
-              <Legend wrapperStyle={{ paddingTop: '16px' }} />
-              <Bar dataKey="Before" fill="#9CA3AF" radius={[0, 4, 4, 0]} isAnimationActive={false} />
-              <Bar dataKey="After" fill="#319795" radius={[0, 4, 4, 0]} isAnimationActive={false} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function ChangeBreakdown({ metrics }: { metrics: BenefitMetric[] }) {
   const chartData = metrics
     .map((m) => ({ name: m.label, change: signed(m, m.after - m.before) }))
@@ -195,7 +150,10 @@ function ChangeBreakdown({ metrics }: { metrics: BenefitMetric[] }) {
   return (
     <div className="card p-6">
       <h3 className="text-base font-semibold text-gray-900 mb-1">Change in net income by source</h3>
-      <p className="text-xs text-gray-500 mb-4">A tax or premium increase shows as a negative change.</p>
+      <p className="text-xs text-gray-500 mb-4">
+        The bars add up to the change in net income after health premiums. A tax or premium increase shows as a
+        negative change.
+      </p>
       {chartData.length === 0 ? (
         <p className="text-gray-500 text-center py-8">No changes</p>
       ) : (
@@ -205,17 +163,21 @@ function ChangeBreakdown({ metrics }: { metrics: BenefitMetric[] }) {
               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
               <XAxis
                 type="number"
-                tickFormatter={(value) => `${value >= 0 ? '+' : '−'}$${Math.abs(value / 1000).toFixed(0)}k`}
+                tickFormatter={(value: number) => {
+                  if (value === 0) return '$0';
+                  const k = Math.abs(value) / 1000;
+                  return `${value > 0 ? '+' : '−'}$${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+                }}
                 tick={{ fontSize: 12, fill: '#6b7280' }}
                 axisLine={{ stroke: '#e5e7eb' }}
               />
               <YAxis
                 type="category"
                 dataKey="name"
-                width={150}
+                // Wide enough for the longest row label, "Health premiums (after credits)".
+                width={200}
                 tick={{ fontSize: 11, fill: '#374151' }}
                 axisLine={{ stroke: '#e5e7eb' }}
-                tickFormatter={(value) => truncateLabel(value)}
               />
               <Tooltip formatter={(value) => formatChange(value as number)} />
               <Bar dataKey="change" radius={[0, 4, 4, 0]} isAnimationActive={false}>
@@ -321,45 +283,32 @@ function DetailedBreakdown({ metrics }: { metrics: BenefitMetric[] }) {
   );
 }
 
-function ShareResult({ result, shareUrl }: { result: SimulationResult; shareUrl: string }) {
-  const [copied, setCopied] = useState<'link' | 'citation' | null>(null);
-  const cite = citation({
-    url: shareUrl,
-    version: result.model.policyengineUs,
-    year: result.model.year,
-    accessed: new Date(),
-  });
-  const copy = async (text: string, what: 'link' | 'citation') => {
+// Copies a link that reopens Crossroads with this household and these
+// changes. The link holds only what was entered.
+function ShareButton({ shareUrl }: { shareUrl: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(what);
-      setTimeout(() => setCopied(null), 2000);
+      await navigator.clipboard.writeText(shareUrl);
     } catch {
-      setCopied(null);
+      // Clipboard API unavailable (for example, outside a secure context).
+      const input = document.createElement('input');
+      input.value = shareUrl;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      document.body.removeChild(input);
     }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
   return (
-    <div className="card p-6">
-      <h3 className="text-base font-semibold text-gray-900 mb-2">Share or cite these results</h3>
-      <p className="text-sm text-gray-600 mb-3">
-        The link opens Crossroads with this household and these changes, and reruns them. It holds only what was
-        entered.
-      </p>
-      <div className="flex flex-col sm:flex-row gap-2">
-        <input
-          readOnly
-          aria-label="Link to these results"
-          value={shareUrl}
-          className="flex-1 min-w-0 text-sm border border-gray-200 rounded-lg px-3 py-2 bg-gray-50"
-          onFocus={(e) => e.target.select()}
-        />
-        <button onClick={() => copy(shareUrl, 'link')} className="btn btn-secondary">
-          {copied === 'link' ? 'Copied' : 'Copy link'}
-        </button>
-      </div>
-      <p className="mt-4 text-sm text-gray-700 break-all" data-testid="citation">{cite}</p>
-      <button onClick={() => copy(cite, 'citation')} className="btn btn-ghost mt-2">
-        {copied === 'citation' ? 'Copied' : 'Copy citation'}
+    <div className="flex justify-center">
+      <button onClick={copy} className="btn btn-primary" data-share-url={shareUrl}>
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+        </svg>
+        <span aria-live="polite">{copied ? 'Link copied' : 'Share link'}</span>
       </button>
     </div>
   );
@@ -420,7 +369,6 @@ export default function ResultsView({
   onTryAnother,
   onReset,
 }: ResultsViewProps) {
-  const [showAll, setShowAll] = useState(false);
   const [showCliffChart, setShowCliffChart] = useState(false);
 
   if (!result?.before || !result?.after || !result.metrics) {
@@ -436,9 +384,6 @@ export default function ResultsView({
   }
 
   const inNet = result.metrics.filter((m) => m.inNet);
-  const keyRows = inNet.filter((m) => m.priority === 1 && (m.before !== 0 || m.after !== 0));
-  const hidden = inNet.filter((m) => m.priority === 2 && (m.before !== 0 || m.after !== 0)).length;
-  const chartRows = showAll ? inNet : keyRows;
   const personLabel = (index: number) =>
     result.before.coverage.find((p) => p.index === index)?.label ?? 'You';
 
@@ -468,39 +413,7 @@ export default function ResultsView({
         hasCounty={Boolean(household.county)}
       />
 
-      <div className="flex justify-center">
-        <div className="inline-flex rounded-xl border border-[#E2E8F0] p-1 bg-white">
-          <button
-            onClick={() => setShowAll(false)}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-              !showAll ? 'bg-[#319795] text-white shadow-sm' : 'text-[#5A5A5A] hover:bg-[#F9FAFB]'
-            }`}
-          >
-            Key changes
-          </button>
-          <button
-            onClick={() => setShowAll(true)}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${
-              showAll ? 'bg-[#319795] text-white shadow-sm' : 'text-[#5A5A5A] hover:bg-[#F9FAFB]'
-            }`}
-          >
-            All rows
-          </button>
-        </div>
-      </div>
-      {!showAll && hidden > 0 && (
-        <p className="text-center text-sm text-gray-500">
-          {hidden} more row{hidden !== 1 ? 's' : ''} not shown.{' '}
-          <button onClick={() => setShowAll(true)} className="text-[#319795] hover:text-[#285E61] font-medium">
-            Show all
-          </button>
-        </p>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <ComparisonChart metrics={chartRows} />
-        <ChangeBreakdown metrics={chartRows} />
-      </div>
+      <ChangeBreakdown metrics={inNet} />
 
       <DetailedBreakdown metrics={result.metrics} />
 
@@ -514,7 +427,7 @@ export default function ResultsView({
       </div>
       {showCliffChart && <CliffChart household={household} />}
 
-      {shareUrl && <ShareResult result={result} shareUrl={shareUrl} />}
+      {shareUrl && <ShareButton shareUrl={shareUrl} />}
       <Assumptions result={result} />
 
       <div className="flex justify-center gap-3 pt-4">

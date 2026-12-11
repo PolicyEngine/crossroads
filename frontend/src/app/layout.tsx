@@ -18,7 +18,7 @@ const SITE_URL = "https://crossroads.policyengine.org";
 export const metadata: Metadata = {
   title: "Crossroads | PolicyEngine - See How Life Events Affect Your Taxes & Benefits",
   description:
-    "Use Crossroads by PolicyEngine to simulate how major life events like having a baby, getting married, moving states, or changing income affect your taxes, benefits, and net income.",
+    "Use Crossroads by PolicyEngine to simulate how major life events like having a baby, getting married, moving, or changing income affect your taxes, benefits, and net income.",
   keywords: [
     "tax calculator",
     "benefits calculator",

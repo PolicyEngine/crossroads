@@ -134,8 +134,8 @@ export const LIFE_EVENTS: LifeEvent[] = [
   },
   {
     type: 'moving_states',
-    label: 'Moving states',
-    description: 'Relocate to a different state',
+    label: 'Moving',
+    description: 'Move to a new county or state',
   },
   {
     type: 'changing_income',

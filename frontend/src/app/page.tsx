@@ -574,13 +574,10 @@ function describeScenarioChanges(
     }
     case 'moving_states': {
       const newState = (params.newState as string) ?? household.state;
-      if (newState !== household.state) {
-        out.push({
-          label: 'Moving',
-          before: placeName(household.state, household.county, counties),
-          after: placeName(newState, params.newCounty as string | undefined, counties),
-        });
-      }
+      const newCounty = params.newCounty as string | undefined;
+      const before = placeName(household.state, household.county, counties);
+      const after = placeName(newState, newCounty, counties);
+      out.push(before === after ? { label: 'Moving', text: `within ${after}` } : { label: 'Moving', before, after });
       return out;
     }
     case 'changing_income': {

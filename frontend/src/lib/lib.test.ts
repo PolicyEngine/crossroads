@@ -3,7 +3,7 @@ import { Household, US_STATES } from '@/types';
 import { decodeScenario, encodeScenario, readScenario, scenarioQuery } from '@/lib/share';
 import { TAX_YEARS } from '@/lib/states';
 import { getAvailableEvents } from '@/lib/events';
-import { citation, coverageName, formatChange, noPremiumCoverage } from '@/lib/format';
+import { coverageName, formatChange, noPremiumCoverage } from '@/lib/format';
 import { backendUrl } from '@/lib/backend';
 import { claimMonth } from '@/components/ChangeWizard';
 
@@ -141,13 +141,6 @@ describe('formatting', () => {
     expect(formatChange(-10673.96)).toBe('−$10,674');
     expect(formatChange(-0.2)).toBe('+$0');
     expect(formatChange(3436.8)).toBe('+$3,437');
-  });
-
-  it('cites the model version and rules year', () => {
-    const text = citation({ url: 'https://x.test/?s=1', version: '2.212.0', year: 2026, accessed: new Date(2026, 11, 10) });
-    expect(text).toBe(
-      'PolicyEngine, "Crossroads" (policyengine-us 2.212.0, 2026 rules), accessed December 10, 2026, https://x.test/?s=1.',
-    );
   });
 
   it('files claims in the current month of the rules year, else December', () => {
