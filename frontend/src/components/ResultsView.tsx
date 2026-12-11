@@ -40,7 +40,10 @@ const ROW_TOOLTIPS: Record<string, string> = {
   income_tax: 'Federal income tax after all federal credits except the premium tax credit; negative when refundable credits exceed tax.',
   state_income_tax: 'State income tax after state credits; negative when refundable credits exceed tax.',
   employee_payroll_tax: 'Social Security and Medicare taxes withheld from wages.',
-  health_premiums: 'Benchmark marketplace premiums, less the premium tax credit and any state premium help.',
+  marketplace_premiums:
+    'Benchmark marketplace premiums for the months of marketplace coverage, less the premium tax credit and any state premium help.',
+  employer_premiums:
+    'The share of employer plan premiums you entered, for the months the plan covers. They are paid before tax, which lowers income and payroll taxes.',
   eitc: 'Refundable federal credit for workers with low and moderate earnings.',
   ctc: 'Federal credit for each qualifying child, partly refundable.',
   other_income: 'Market income other than the rows above.',
@@ -112,8 +115,8 @@ function CoverageCard({
               return (
                 <tr key={label} className="border-b border-gray-100">
                   <td className="py-2 pr-4 text-gray-700">{label}</td>
-                  <td className="py-2 px-4">{b ? coverageName(b.coverage, state) : '—'}</td>
-                  <td className="py-2 pl-4">{a ? coverageName(a.coverage, afterState) : '—'}</td>
+                  <td className="py-2 px-4">{b ? <CoverageCell person={b} state={state} /> : '—'}</td>
+                  <td className="py-2 pl-4">{a ? <CoverageCell person={a} state={afterState} /> : '—'}</td>
                 </tr>
               );
             })}
@@ -133,12 +136,31 @@ function CoverageCard({
           </p>
         )}
         <p>
-          Employer plan premiums are not modeled, and children are assumed to be on an adult&apos;s employer plan.
-          Coverage is assessed on income over the year; Medicaid, CHIP and marketplace rules look at monthly or
-          current income.
+          Employer plan premiums count only when entered: the employee&apos;s share, paid before tax. Children are
+          assumed to be on an adult&apos;s employer plan. Coverage is the same all year except around a job loss,
+          when each month follows that month&apos;s income: Medicaid, CHIP and Basic Health Program eligibility go by
+          monthly income, and the premium tax credit uses the year&apos;s income for the months of marketplace
+          coverage.
         </p>
       </div>
     </div>
+  );
+}
+
+/** A person's coverage; when it changes during the year, each type with its months. */
+function CoverageCell({ person, state }: { person: PersonCoverage; state: string }) {
+  if (!person.months || person.months.length < 2) return <>{coverageName(person.coverage, state)}</>;
+  return (
+    <ul className="space-y-0.5">
+      {person.months.map((m) => (
+        <li key={m.coverage}>
+          {coverageName(m.coverage, state)}
+          <span className="text-gray-500">
+            , {m.months} month{m.months === 1 ? '' : 's'}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -351,8 +373,9 @@ function Assumptions({ result }: { result: SimulationResult }) {
         )}
         {result.unemployment.length > 0 && (
           <li>
-            A job loss is modeled as weeks without pay, then a return to the same pay. Employer health coverage is
-            unchanged unless Losing health insurance is added.
+            A job loss is modeled as weeks without pay, then a return to the same pay. An employer plan through the
+            job ends for the months out of work and returns with the job; COBRA continuation coverage is not
+            modeled.
           </li>
         )}
         <li>Benefits assume everyone eligible takes them up. Assets, expenses and local programs are mostly not modeled.</li>

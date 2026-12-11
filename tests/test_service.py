@@ -79,3 +79,26 @@ def test_response_adds_up():
         assert in_net == pytest.approx(r[side]["netIncome"], abs=0.5)
     assert [c["coverage"] for c in r["before"]["coverage"]][:1] == ["employer"]
     assert r["after"]["coverage"][0]["coverage"] != "employer"
+
+
+def test_employer_premiums_are_monthly_in_requests():
+    household = service.create_household_from_request({
+        "state": "MD", "filingStatus": "married_jointly", "income": 50_000, "hasESI": True,
+        "esiPremium": 150, "spouseHasESI": True, "spouseEsiPremium": 400,
+    })
+    assert [m.esi_premium for m in household.members] == [1_800, 4_800]
+    with pytest.raises(ValueError, match="esiPremium"):
+        service.create_household_from_request({"state": "MD", "hasESI": True, "esiPremium": -1})
+
+
+def test_marriage_reads_the_join_choice():
+    household = service.create_household_from_request({"state": "MD", "income": 60_000})
+    event = service.create_event_from_request("getting_married", {
+        "spouseHasESI": True, "joinSpousePlan": True, "spouseEsiPremium": 600,
+    }, household)
+    assert event.join_spouse_plan and event.spouse_esi_premium == 7_200
+    # Links from before the choice existed keep the old result: no joining.
+    old = service.create_event_from_request("getting_married", {"spouseHasESI": True}, household)
+    assert not old.join_spouse_plan
+    no_plan = service.create_event_from_request("getting_married", {"joinSpousePlan": True}, household)
+    assert not no_plan.join_spouse_plan and no_plan.spouse_esi_premium == 0

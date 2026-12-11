@@ -5,7 +5,7 @@ import { TAX_YEARS } from '@/lib/states';
 import { getAvailableEvents } from '@/lib/events';
 import { coverageName, formatChange, noPremiumCoverage } from '@/lib/format';
 import { backendUrl } from '@/lib/backend';
-import { claimMonth } from '@/components/ChangeWizard';
+import { claimMonth, monthsOut } from '@/components/ChangeWizard';
 
 const HOUSEHOLD: Household = {
   state: 'CA',
@@ -51,6 +51,22 @@ describe('deep links', () => {
     expect(readScenario(scenarioQuery(LA_HOUSEHOLD, events))).toEqual({ household: LA_HOUSEHOLD, events });
     const single: Household = { ...HOUSEHOLD, filingStatus: 'single', spouseIncome: 0, spouseAge: 30, childAges: [] };
     expect(readScenario(scenarioQuery(single, []))).toEqual({ household: single, events: [] });
+  });
+
+  it('carries employer plan premiums and the choice to join a spouse’s plan', () => {
+    const household: Household = { ...LA_HOUSEHOLD, spouseHasESI: true, esiPremium: 150, spouseEsiPremium: 420 };
+    const events = [
+      {
+        type: 'getting_married' as const,
+        params: { spouseAge: 30, spouseIncome: 50000, spouseHasESI: true, joinSpousePlan: true, spouseEsiPremium: 600, spouseChildAges: [] },
+      },
+    ];
+    const query = scenarioQuery(household, events);
+    expect(query).toContain('&esi=both&esi_premium=150&spouse_esi_premium=420&');
+    expect(query).toContain('&getting_married.joinSpousePlan=true&getting_married.spouseEsiPremium=600');
+    expect(readScenario(query)).toEqual({ household, events });
+    // A premium without the plan it pays for is dropped.
+    expect(readScenario('?state=CA&income=1&esi_premium=150')?.household.esiPremium).toBeUndefined();
   });
 
   it('reads a hand-written link, with defaults for what it leaves out', () => {
@@ -146,6 +162,10 @@ describe('formatting', () => {
   it('files claims in the current month of the rules year, else December', () => {
     expect(claimMonth(2026, new Date(2026, 3, 15))).toBe(4);
     expect(claimMonth(2026, new Date(2027, 0, 2))).toBe(12);
+  });
+
+  it('counts weeks out of work as the model’s whole months', () => {
+    expect([1, 2, 3, 13, 26, 39, 52].map(monthsOut)).toEqual([0, 0, 1, 3, 6, 9, 12]);
   });
 });
 

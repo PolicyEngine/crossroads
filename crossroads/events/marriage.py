@@ -23,6 +23,11 @@ class Marriage(LifeEvent):
     spouse_self_employment_income: float = 0.0
     spouse_children: list[Person] = field(default_factory=list)
     spouse_has_esi: bool = False  # Spouse has employer-sponsored insurance
+    # The spouse's share of the plan's premiums, a year's worth (for family
+    # coverage when the household joins).
+    spouse_esi_premium: float = 0.0
+    # Everyone without their own employer plan joins the spouse's plan.
+    join_spouse_plan: bool = False
 
     @property
     def name(self) -> str:
@@ -42,7 +47,15 @@ class Marriage(LifeEvent):
             self_employment_income=self.spouse_self_employment_income,
             is_tax_unit_spouse=True,
             has_esi=self.spouse_has_esi,
+            esi_premium=self.spouse_esi_premium if self.spouse_has_esi else 0.0,
         )
+        joining = self.join_spouse_plan and self.spouse_has_esi
+        if joining:
+            # You and your children join the spouse's plan, as dependents.
+            for member in new_household.members:
+                if not member.holds_esi:
+                    member.has_esi = True
+                    member.esi_holder = False
         new_household.add_member(spouse)
 
         for child in self.spouse_children:
@@ -59,4 +72,8 @@ class Marriage(LifeEvent):
             errors.append("Spouse must be 18 or older")
         if self.spouse_employment_income < 0:
             errors.append("Spouse employment income cannot be negative")
+        if self.spouse_esi_premium < 0:
+            errors.append("Employer plan premium cannot be negative")
+        if self.join_spouse_plan and not self.spouse_has_esi:
+            errors.append("Joining the spouse's employer plan needs the spouse to have one")
         return errors

@@ -12,6 +12,9 @@ export interface Household {
   age: number;
   hasESI: boolean;
   spouseHasESI: boolean;
+  /** Monthly employee share of the employer plan premium, if entered. */
+  esiPremium?: number;
+  spouseEsiPremium?: number;
   year: number;
 }
 
@@ -63,13 +66,21 @@ export type CoverageType =
 export interface PersonCoverage {
   index: number;
   label: string; // "You", "Spouse", "Child 1", etc.
+  /** The coverage held the most months. */
   coverage: CoverageType;
+  /** When coverage changes during the year: months of each type, in order. */
+  months?: { coverage: CoverageType; months: number }[];
 }
 
 export interface HealthPremiums {
   marketplacePremiums: number;
   premiumTaxCredit: number;
   statePremiumAssistance: number;
+  /** Marketplace premiums less the credit and state help. */
+  marketplaceNetPremiums: number;
+  /** The employee's share of employer plan premiums, as entered. */
+  employerPremiums: number;
+  /** Everything the household pays: marketplace (after credits) plus employer. */
   netPremiums: number;
 }
 

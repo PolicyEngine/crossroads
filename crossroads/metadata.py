@@ -50,9 +50,11 @@ RESIDUAL_ROWS = [
     ("other_benefits", "Other benefits", "benefit", 2),
     ("other_taxes", "Other taxes", "tax", 2),
 ]
-# Marketplace premiums minus the premium tax credit and state premium help.
+# Marketplace premiums minus the premium tax credit and state premium help,
+# and the employee's share of employer plan premiums.
 HEALTH_ROWS = [
-    ("health_premiums", "Health premiums (after credits)", "health", 1),
+    ("marketplace_premiums", "Marketplace premiums (after credits)", "health", 1),
+    ("employer_premiums", "Employer plan premiums", "health", 1),
 ]
 
 ROWS = INCOME_ROWS + BENEFIT_ROWS + TAX_ROWS + CREDIT_ROWS + RESIDUAL_ROWS + HEALTH_ROWS

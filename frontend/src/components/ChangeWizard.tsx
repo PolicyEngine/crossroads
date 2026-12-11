@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Household, LifeEventType, LIFE_EVENTS, US_STATES, SelectedEvent } from '@/types';
 import { getAvailableEvents, isMarried } from '@/lib/events';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
+import { PremiumField } from './HouseholdWizard';
 import CountyPicker from './CountyPicker';
 
 interface ChangeWizardProps {
@@ -16,6 +17,22 @@ interface ChangeWizardProps {
 /** Claim month: the current month in the rules year, else December. */
 export const claimMonth = (year: number, today: Date = new Date()): number =>
   today.getFullYear() === year ? today.getMonth() + 1 : 12;
+
+/** Weeks out of work as whole months, as the model counts them. */
+export const monthsOut = (weeks: number): number => Math.min(12, Math.floor((weeks * 12) / 52 + 0.5));
+
+function coverageNote(hasEmployerPlan: boolean, weeks: number): string {
+  const months = monthsOut(weeks);
+  const span = `${months} month${months === 1 ? '' : 's'}`;
+  if (months === 0) {
+    return 'Less than half a month out of work: health coverage is modeled as unchanged.';
+  }
+  const check =
+    'For those months the results use Medicaid or CHIP when that month’s income qualifies, and a marketplace plan otherwise.';
+  return hasEmployerPlan
+    ? `The employer plan through this job ends for about ${span}, for everyone on it, and returns with the job. ${check}`
+    : `Coverage is checked again for the ${span} out of work. ${check}`;
+}
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -70,6 +87,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   const [spouseAge, setSpouseAge] = useState('30');
   const [spouseIncome, setSpouseIncome] = useState('');
   const [spouseHasESI, setSpouseHasESI] = useState(false);
+  const [joinSpousePlan, setJoinSpousePlan] = useState(true);
+  const [spouseEsiPremium, setSpouseEsiPremium] = useState('');
   const [spouseChildAges, setSpouseChildAges] = useState<Array<number | ''>>([]);
 
   // divorce
@@ -110,6 +129,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setSpouseAge('30');
     setSpouseIncome('');
     setSpouseHasESI(false);
+    setJoinSpousePlan(true);
+    setSpouseEsiPremium('');
     setSpouseChildAges([]);
     setChildrenKeeping(household.childAges.length);
     setNewState(household.state);
@@ -139,13 +160,18 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     switch (eventType) {
       case 'having_baby':
         return { numBabies };
-      case 'getting_married':
-        return {
+      case 'getting_married': {
+        const params: Record<string, unknown> = {
           spouseAge: parseInt(spouseAge, 10) || 30,
           spouseIncome: parseInt(spouseIncome, 10) || 0,
           spouseHasESI,
-          spouseChildAges: spouseChildAges.map((a) => (a === '' ? 0 : a)),
         };
+        if (spouseHasESI && !household.hasESI) params.joinSpousePlan = joinSpousePlan;
+        const premium = parseInt(spouseEsiPremium, 10);
+        if (spouseHasESI && premium > 0) params.spouseEsiPremium = premium;
+        params.spouseChildAges = spouseChildAges.map((a) => (a === '' ? 0 : a));
+        return params;
+      }
       case 'divorce':
         return { childrenKeeping };
       case 'moving_states': {
@@ -375,6 +401,51 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                     />
                     Spouse has employer health insurance
                   </label>
+                  {spouseHasESI && (
+                    <div className="ml-6 flex flex-col gap-4 max-w-md">
+                      {!household.hasESI && (
+                        <div>
+                          <FieldLabel>Will you join your spouse&apos;s plan?</FieldLabel>
+                          <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="join-plan"
+                                checked={joinSpousePlan}
+                                onChange={() => setJoinSpousePlan(true)}
+                              />
+                              {household.childAges.length > 0
+                                ? 'Yes, my children and I join it'
+                                : 'Yes, I join it'}
+                            </label>
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="join-plan"
+                                checked={!joinSpousePlan}
+                                onChange={() => setJoinSpousePlan(false)}
+                              />
+                              No, we keep our current coverage
+                            </label>
+                          </div>
+                          <p className="mt-1 text-xs text-gray-500">
+                            Marriage opens a special enrollment period on a spouse&apos;s employer plan. A baby
+                            joins the plan too.
+                          </p>
+                        </div>
+                      )}
+                      <PremiumField
+                        value={spouseEsiPremium}
+                        onChange={setSpouseEsiPremium}
+                        label="What your spouse pays for it"
+                        hint={
+                          joinSpousePlan && !household.hasESI
+                            ? 'Your spouse’s share of the premium once you join, usually for family coverage. Optional: left blank, no employer premium is counted.'
+                            : 'Your spouse’s share of the premium, taken from pay. Optional: left blank, no employer premium is counted.'
+                        }
+                      />
+                    </div>
+                  )}
                   <div>
                     <FieldLabel>Spouse&apos;s children (under 18)</FieldLabel>
                     <div className="flex flex-col gap-2 max-w-xs">
@@ -655,12 +726,9 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       </div>
                     </div>
                   </details>
-                  {jobHasESI && (
-                    <p className="text-xs text-gray-500">
-                      Employer health coverage is left as it is. To model it ending, add Losing health insurance
-                      as another change.
-                    </p>
-                  )}
+                  <p className="text-xs text-gray-500">
+                    {coverageNote(jobHasESI, weeksOut)}
+                  </p>
                 </>
               )}
 

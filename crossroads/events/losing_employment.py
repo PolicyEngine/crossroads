@@ -10,6 +10,7 @@ from crossroads.ui_inputs import Claim, WageHistory
 from crossroads.unemployment_insurance import MAX_WEEKS, estimate, unsupported_reason
 
 from .base import LifeEvent
+from .losing_esi import drop_dependents_without_a_plan
 
 MAX_ANNUAL_WAGES = 2_000_000
 
@@ -27,8 +28,13 @@ class LosingEmployment(LifeEvent):
       the base-period wages (by default, current pay spread evenly over the
       four quarters).
 
-    Employer health coverage is left as it was; add LosingESI to model it
-    ending too.
+    Health coverage follows the months out of work (weeks x 12 / 52,
+    rounded): a plan through the lost job ends for those months, for the
+    member and anyone on it, and comes back on the return to work. Each
+    month's coverage is then set by that month's income: Medicaid or CHIP
+    when it qualifies, else a marketplace plan, with the premium tax credit
+    from the year's income (see compare.run_household). The months out of
+    work are placed at the end of the year; only their number matters.
 
     Attributes:
         member_index: The member who loses their job.
@@ -110,6 +116,61 @@ class LosingEmployment(LifeEvent):
         member.unemployment_compensation = ui["benefitForWeeksOut"]
         return new_household
 
+    def months_out(self, household: Household) -> tuple[int, int]:
+        """Months out of work, and how many of them pay UI."""
+        ui = self._estimate(household)
+        weeks = self.weeks_out_of_work
+        paid = self._paid_weeks(ui)
+        last_paid = max(paid, default=0)
+        out = _months(weeks)
+        return out, min(_months(last_paid), out)
+
+    def _paid_weeks(self, ui: dict[str, Any]) -> list[int]:
+        """Weeks of the spell (1-based) that pay a benefit."""
+        cumulative = ui["cumulativeByWeek"]
+        return [k for k in range(1, self.weeks_out_of_work + 1)
+                if cumulative[k] - cumulative[k - 1] > 0.005]
+
+    def apply_to_year(self, household: Household) -> Household:
+        """The year's household from apply(), with the months out of work
+        split out: in those months the member earns only part-time pay and
+        draws UI at its weekly rate (until it runs out), and a plan through
+        the lost job ends."""
+        after = self.apply(household)
+        ui = self.estimate
+        paid = self._paid_weeks(ui)
+        annual_ui = ui["benefitForWeeksOut"] / len(paid) * MAX_WEEKS if paid else 0.0
+        out, with_ui = self.months_out(household)
+        if household.months is not None:
+            base = household.months
+        else:
+            employed = household.copy()
+            base = [employed] * 12
+        months: list[Household] = []
+        split: dict[tuple[int, bool], Household] = {}
+        start = 12 - out
+        for k, month in enumerate(base):
+            if k < start:
+                months.append(month)
+                continue
+            has_ui = k < start + with_ui
+            key = (id(month), has_ui)
+            if key not in split:
+                split[key] = self._out_of_work(month, annual_ui if has_ui else 0.0)
+            months.append(split[key])
+        after.months = months
+        return after
+
+    def _out_of_work(self, household: Household, annual_ui: float) -> Household:
+        result = household.copy()
+        member = result.members[self.member_index]
+        member.employment_income = self.part_time_weekly_earnings * MAX_WEEKS
+        member.unemployment_compensation = annual_ui
+        if member.holds_esi:
+            member.has_esi = False
+            drop_dependents_without_a_plan(result)
+        return result
+
     def validate(self, household: Household) -> list[str]:
         errors = []
         if not 0 <= self.member_index < len(household.members):
@@ -130,3 +191,8 @@ class LosingEmployment(LifeEvent):
         except ValueError as e:
             errors.append(str(e))
         return errors
+
+
+def _months(weeks: int) -> int:
+    """Weeks as whole months, rounded half up."""
+    return min(12, int(weeks * 12 / MAX_WEEKS + 0.5))

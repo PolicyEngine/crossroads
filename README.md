@@ -52,20 +52,22 @@ Without a county, marketplace premiums use the state's first county in the model
 | Event | What it changes |
 | --- | --- |
 | `IncomeChange` | The head's and spouse's annual earnings |
-| `LosingEmployment` | Weeks without pay for one earner, with state unemployment insurance estimated from the state's benefit formula and the wages given; optional part-time pay. Employer coverage is unchanged. |
-| `LosingESI` | Ends employer coverage for the head, the spouse or both; children lose it when no adult keeps it |
+| `LosingEmployment` | Weeks without pay for one earner, with state unemployment insurance estimated from the state's benefit formula and the wages given; optional part-time pay. Coverage follows the months out of work (see Health coverage below). |
+| `LosingESI` | Ends employer coverage for the head, the spouse or both; children, and a spouse on the other's plan, lose it when no adult keeps a plan through their own job |
 | `NewChild` | Adds one to three newborns |
 | `Marriage`, `Divorce` | Combines or splits households |
-| `Move` | Moves to another state |
+| `Move` | Moves to another county or state |
 | `Pregnancy`, `JobChange`, `Unemployment`, `Retirement`, `MedicareTransition`, `ChildAgingOut` | Available in the package, not offered on the site |
 
 `Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 and 2027 tax years in all 50 states and DC. policyengine-us adds its own estimate of state unemployment insurance to income when a person reports none; `LosingEmployment` reports the benefit it computes, so it is counted once. For 2027, states that haven't published 2027 benefit amounts use their latest values. The site offers tax years 2025 to 2027.
 
 ## What the results count
 
-- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help. The premium tax credit is netted against premiums, not counted as a tax credit.
+- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help, minus employer plan premiums. The premium tax credit is netted against premiums, not counted as a tax credit.
 - **Medicaid and CHIP** are not given a dollar value. Moving from a marketplace plan to Medicaid shows as the premium saved, not as a loss of the tax credit.
-- **Employer coverage** (`has_esi`) makes the person ineligible for the premium tax credit. Employer plan premiums and COBRA are not modeled.
+- **Employer coverage** (`has_esi`) makes the person ineligible for the premium tax credit. Employer plan premiums count only when entered (the employee's share, monthly in requests and links); policyengine-us takes them out of taxable wages, since they are paid before tax. An offer of employer coverage that isn't taken, and COBRA, are not modeled.
+- **Marriage** can move you and your children onto the spouse's employer plan (`joinSpousePlan`), whichever order it and a new baby come in. Links made before the choice existed keep their result: no joining.
+- **Coverage during the year**: a household is the same all year unless an event splits the year into months (`Household.months`). Losing employment does: the months out of work are weeks × 12 / 52, rounded; a plan through the lost job ends for them, for everyone on it, and returns with the job. Each month's Medicaid, CHIP and Basic Health Program eligibility comes from that month's income at its annual rate (42 CFR 435.603(h)), so UI months and months after UI runs out are tested separately. The premium tax credit uses the year's income and counts only the months of marketplace coverage (26 CFR 1.36B-3). Taxes and cash benefits use the year's actual income. The results list each person's months by coverage type.
 - Tax credits are listed for reference but are already inside the tax rows.
 
 ## API
@@ -102,7 +104,7 @@ The address always holds the household and its changes, so any result can be sha
  &change=losing_employment&losing_employment.weeksOut=39
 ```
 
-- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage.
+- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage, and `esi_premium` and `spouse_esi_premium` give the monthly premiums paid for it.
 - Changes: one `change=<type>` per change, in order. Each setting is `<type>.<setting>`, using the API's parameter names, such as `moving_states.newState=TX`.
 - A link with a household and no change opens the change step.
 - Older `?s=` links still open.

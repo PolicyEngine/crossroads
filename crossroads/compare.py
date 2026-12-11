@@ -8,11 +8,13 @@ Totals come from policyengine-us's household aggregates, so the rows add up:
 - net income before health premiums: market income + benefits - taxes,
   which is household_net_income without the premium tax credit;
 - net income after health premiums: that minus marketplace premiums plus the
-  premium tax credit and state premium help (see health.py).
+  premium tax credit and state premium help, minus employer plan premiums
+  (see health.py).
 """
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,7 +39,7 @@ from .metadata import (
     get_category,
     get_label,
 )
-from .simulation import simulation
+from .simulation import merge_situations, simulation
 
 TOTAL_VARIABLES = (
     "household_net_income",
@@ -54,15 +56,38 @@ OUTPUT_VARIABLES = list(TOTAL_VARIABLES) + ROW_VARIABLES
 
 ROW_NAMES = [name for name, *_ in ROWS]
 
+# Eligibility that goes by the month's income (42 CFR 435.603(h)); in a
+# year split into months, it comes from each month's household.
+MONTHLY_ELIGIBILITY = (
+    "is_medicaid_eligible",
+    "is_chip_eligible",
+    "is_basic_health_program_eligible",
+)
+MARKETPLACE_VARIABLES = (
+    "premium_tax_credit_in_force",
+    "selected_marketplace_plan_premium_proxy",
+) + STATE_PREMIUM_ASSISTANCE
 
-def summarize(values: dict[str, float]) -> dict[str, Any]:
-    """Totals and rows for one household from its household-level values."""
-    ptc = values["premium_tax_credit_in_force"]
-    health = health_premiums(
+
+def _marketplace(values: dict[str, float], employer: float = 0.0) -> dict[str, float]:
+    return health_premiums(
         values["selected_marketplace_plan_premium_proxy"],
-        ptc,
+        values["premium_tax_credit_in_force"],
         sum(values[v] for v in STATE_PREMIUM_ASSISTANCE),
+        employer,
     )
+
+
+def summarize(values: dict[str, float], health: dict[str, float] | None = None,
+              employer_premiums: float = 0.0) -> dict[str, Any]:
+    """Totals and rows for one household from its household-level values.
+
+    health: premiums and credits from health_premiums(), when they don't
+    come from these values (a year split into months).
+    """
+    ptc = values["premium_tax_credit_in_force"]
+    if health is None:
+        health = _marketplace(values, employer_premiums)
     market = values["household_market_income"]
     benefits = values["household_benefits"]
     taxes = values["household_tax_before_refundable_credits"] - (
@@ -73,7 +98,8 @@ def summarize(values: dict[str, float]) -> dict[str, Any]:
     rows["other_income"] = market - sum(values[n] for n, *_ in INCOME_ROWS)
     rows["other_benefits"] = benefits - sum(values[n] for n, *_ in BENEFIT_ROWS)
     rows["other_taxes"] = taxes - sum(values[n] for n, *_ in TAX_ROWS)
-    rows["health_premiums"] = health["netPremiums"]
+    rows["marketplace_premiums"] = health["marketplaceNetPremiums"]
+    rows["employer_premiums"] = health["employerPremiums"]
     return {
         "netIncome": round(before_health - health["netPremiums"], 2),
         "netIncomeBeforeHealth": round(before_health, 2),
@@ -111,24 +137,110 @@ def _get_person_label(index: int, household: Household) -> str:
     return f"Person {index + 1}"
 
 
-def _coverage(sim, household: Household) -> list[dict[str, Any]]:
-    flags = [sim.calculate(v, household.year) for v in COVERAGE_FLAGS]
-    return [
-        {
+def _coverage_labels(sim, year: int) -> list[str]:
+    """Each person's coverage type in a run, in the run's person order."""
+    flags = [sim.calculate(v, year) for v in COVERAGE_FLAGS]
+    return [coverage_label(*(bool(f[i]) for f in flags)) for i in range(len(flags[0]))]
+
+
+def _coverage(household: Household, groups: list[tuple[list[str], int]]) -> list[dict[str, Any]]:
+    """Each member's coverage: the type held most months, and when it
+    changes during the year, the months of each type in order."""
+    result = []
+    for i in range(len(household.members)):
+        months: dict[str, int] = {}
+        for labels, count in groups:
+            months[labels[i]] = months.get(labels[i], 0) + count
+        entry = {
             "index": i,
             "label": _get_person_label(i, household),
-            "coverage": coverage_label(*(bool(f[i]) for f in flags)),
+            "coverage": max(months, key=lambda c: months[c]),
         }
-        for i in range(len(household.members))
-    ]
+        if len(months) > 1:
+            entry["months"] = [{"coverage": c, "months": n} for c, n in months.items()]
+        result.append(entry)
+    return result
 
 
 def run_household(household: Household) -> dict[str, Any]:
     """Totals, rows and per-person coverage for one household."""
-    sim = simulation(household.to_situation())
-    arrays = _household_arrays(sim, household.year)
-    summary = summarize({k: float(v[0]) for k, v in arrays.items()})
-    summary["coverage"] = _coverage(sim, household)
+    year = household.year
+    if household.months is None:
+        sim = simulation(household.to_situation())
+        values = {k: float(v[0]) for k, v in _household_arrays(sim, year).items()}
+        employer = sum(m.employer_premium for m in household.members)
+        summary = summarize(values, employer_premiums=employer)
+        summary["coverage"] = _coverage(household, [(_coverage_labels(sim, year), 12)])
+        return summary
+    return _run_split_year(household)
+
+
+def _run_split_year(household: Household) -> dict[str, Any]:
+    """A year whose coverage changes from month to month (Household.months).
+
+    Taxes and cash benefits come from the year's actual incomes. Health
+    coverage takes two runs:
+
+    1. each distinct month's household, with incomes at that month's annual
+       rate, for Medicaid, CHIP and Basic Health Program eligibility, which
+       go by current monthly income (42 CFR 435.603(h)); the year's
+       household rides along for taxes and benefits;
+    2. the year's household once per distinct month, with that month's
+       employer coverage and run 1's eligibility, for the premium tax credit
+       and premiums: the credit uses the year's income and counts only the
+       months of marketplace coverage (26 CFR 1.36B-3), so each month's run
+       counts for its share of the 12 months.
+    """
+    year = household.year
+    groups = household.month_groups()
+    n = len(household.members)
+    if any(len(h.members) != n for h, _ in groups):
+        raise ValueError("Every month must have the same members as the year")
+
+    annual = household.to_situation()
+    for i in range(n):
+        paid = sum(h.members[i].employer_premium * months / 12 for h, months in groups)
+        person = annual["people"][f"person_{i}"]
+        person.pop("pre_tax_health_insurance_premiums", None)
+        if paid > 0:
+            person["pre_tax_health_insurance_premiums"] = {year: paid}
+
+    sim = simulation(merge_situations([annual] + [h.to_situation() for h, _ in groups]))
+    values = {k: float(v[0]) for k, v in _household_arrays(sim, year).items()}
+    eligibility = {v: sim.calculate(v, year) for v in MONTHLY_ELIGIBILITY}
+
+    runs = []
+    for g, (h, _) in enumerate(groups):
+        situation = copy.deepcopy(annual)
+        for i, member in enumerate(h.members):
+            person = situation["people"][f"person_{i}"]
+            person["has_esi"] = {year: member.has_esi}
+            for v in MONTHLY_ELIGIBILITY:
+                person[v] = {year: bool(eligibility[v][n * (g + 1) + i])}
+        runs.append(situation)
+    health_sim = simulation(merge_situations(runs))
+    health_values = {
+        v: health_sim.calculate(v, year, map_to="household") for v in MARKETPLACE_VARIABLES
+    }
+    labels = _coverage_labels(health_sim, year)
+
+    totals = {"premiums": 0.0, "ptc": 0.0, "state": 0.0, "employer": 0.0}
+    for g, (h, months) in enumerate(groups):
+        share = months / 12
+        part = health_premiums(
+            float(health_values["selected_marketplace_plan_premium_proxy"][g]),
+            float(health_values["premium_tax_credit_in_force"][g]),
+            sum(float(health_values[v][g]) for v in STATE_PREMIUM_ASSISTANCE),
+        )
+        totals["premiums"] += share * part["marketplacePremiums"]
+        totals["ptc"] += share * part["premiumTaxCredit"]
+        totals["state"] += share * part["statePremiumAssistance"]
+        totals["employer"] += share * sum(m.employer_premium for m in h.members)
+    health = health_premiums(totals["premiums"], totals["ptc"], totals["state"], totals["employer"])
+    summary = summarize(values, health=health)
+    summary["coverage"] = _coverage(
+        household, [(labels[n * g:n * (g + 1)], months) for g, (_, months) in enumerate(groups)]
+    )
     return summary
 
 
@@ -292,7 +404,7 @@ def compare(household: Household, event: LifeEvent, variables: list[str] | None 
     if errors:
         raise ValueError(f"Cannot apply {event.name}: {'; '.join(errors)}")
 
-    after_household = event.apply(household)
+    after_household = event.apply_to_year(household)
     before = run_household(household)
     after = run_household(after_household)
 
@@ -332,9 +444,12 @@ class CombinedEvent(LifeEvent):
         return ", ".join(e.description for e in self.events)
 
     def apply(self, household: Household) -> Household:
+        return self.apply_to_year(household)
+
+    def apply_to_year(self, household: Household) -> Household:
         current = household
         for event in self.events:
-            current = event.apply(current)
+            current = event.apply_to_year(current)
         return current
 
     def validate(self, household: Household) -> list[str]:
@@ -345,7 +460,7 @@ class CombinedEvent(LifeEvent):
             if event_errors:
                 errors.extend([f"Event {i+1} ({event.name}): {e}" for e in event_errors])
                 break
-            current = event.apply(current)
+            current = event.apply_to_year(current)
         return errors
 
 
@@ -394,8 +509,9 @@ def calculate_cliff_analysis(
 
     in_net = [n for n in ROW_NAMES if get_category(n) in IN_NET_CATEGORIES and n != "employment_income"]
     results = []
+    employer = sum(m.employer_premium for m in household.members)
     for i in range(num_points):
-        s = summarize({k: float(v[i]) for k, v in arrays.items()})
+        s = summarize({k: float(v[i]) for k, v in arrays.items()}, employer_premiums=employer)
         results.append({
             "income": round(float(incomes[i])),
             "netIncome": s["netIncome"],

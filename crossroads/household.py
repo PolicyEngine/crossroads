@@ -22,7 +22,29 @@ class Person:
     is_pregnant: bool = False
     is_tax_unit_head: bool = False
     is_tax_unit_spouse: bool = False
-    has_esi: bool = False  # Has employer-sponsored health insurance
+    has_esi: bool = False  # Covered by an employer-sponsored health plan
+    # Whether the plan is through this person's own job. None means yes for
+    # the head and spouse and no for anyone else (children are on a parent's
+    # plan). A person who joins their spouse's plan has has_esi True and
+    # esi_holder False.
+    esi_holder: bool | None = None
+    # The employee's share of the plan's premiums, a year's worth, paid
+    # through payroll before tax; counted for the policyholder only.
+    esi_premium: float = 0.0
+
+    @property
+    def holds_esi(self) -> bool:
+        """Covered by an employer plan through their own job."""
+        if not self.has_esi:
+            return False
+        if self.esi_holder is not None:
+            return self.esi_holder
+        return self.is_tax_unit_head or self.is_tax_unit_spouse
+
+    @property
+    def employer_premium(self) -> float:
+        """Employer plan premiums this person pays over a year."""
+        return self.esi_premium if self.holds_esi else 0.0
 
     def to_situation_dict(self, year: int) -> dict[str, Any]:
         """Convert to PolicyEngine situation format."""
@@ -38,6 +60,10 @@ class Person:
         # Employer coverage bars the premium tax credit and takes the person
         # out of the marketplace (policyengine-us is_aca_eshi_eligible).
         result["has_esi"] = {year: self.has_esi}
+        # Premiums paid through a cafeteria plan are excluded from wages for
+        # income and payroll taxes (policyengine-us pre_tax_contributions).
+        if self.employer_premium > 0:
+            result["pre_tax_health_insurance_premiums"] = {year: self.employer_premium}
         return result
 
 
@@ -64,6 +90,12 @@ class Household:
     year: int = YEAR
     county: str | None = None  # County name or policyengine-us code; sets the ACA rating area
     zip_code: str | None = None  # Splits Los Angeles County's two rating areas
+    # Health coverage can change during the year. When an event splits the
+    # year (Losing employment), months holds the household as it stands in
+    # each of the 12 months, with incomes at that month's annual rate; the
+    # household itself keeps the year's actual incomes. None: the household
+    # is the same all year.
+    months: list[Household] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         """Validate and set up the household."""
@@ -165,14 +197,33 @@ class Household:
         }
 
     def copy(self) -> Household:
-        """Create a deep copy of this household."""
-        return Household(
+        """Create a deep copy of this household (months included, a month
+        shared by several slots staying shared)."""
+        result = Household(
             state=self.state,
             members=[copy.deepcopy(m) for m in self.members],
             year=self.year,
             county=self.county,
             zip_code=self.zip_code,
         )
+        if self.months is not None:
+            copies: dict[int, Household] = {}
+            for month in self.months:
+                if id(month) not in copies:
+                    copies[id(month)] = month.copy()
+            result.months = [copies[id(m)] for m in self.months]
+        return result
+
+    def month_groups(self) -> list[tuple[Household, int]]:
+        """The distinct households of the year with how many months each
+        covers, in order of first month; one group of 12 when the household
+        is the same all year."""
+        if self.months is None:
+            return [(self, 12)]
+        groups: dict[int, list] = {}
+        for month in self.months:
+            groups.setdefault(id(month), [month, 0])[1] += 1
+        return [(h, n) for h, n in groups.values()]
 
     def add_member(self, person: Person) -> None:
         """Add a member to the household."""

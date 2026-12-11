@@ -30,6 +30,8 @@ const PARAM_TYPES: Record<string, ParamType> = {
   spouseAge: 'number',
   spouseIncome: 'number',
   spouseHasESI: 'boolean',
+  spouseEsiPremium: 'number',
+  joinSpousePlan: 'boolean',
   spouseChildAges: 'numbers',
   childrenKeeping: 'number',
   newState: 'string',
@@ -71,6 +73,10 @@ export function scenarioQuery(household: Household, events: SelectedEvent[]): st
   const spouseESI = married && household.spouseHasESI;
   const esi = household.hasESI ? (spouseESI ? 'both' : 'you') : spouseESI ? 'spouse' : null;
   if (esi) pairs.push(['esi', esi]);
+  if (household.hasESI && household.esiPremium) pairs.push(['esi_premium', String(household.esiPremium)]);
+  if (spouseESI && household.spouseEsiPremium) {
+    pairs.push(['spouse_esi_premium', String(household.spouseEsiPremium)]);
+  }
   for (const event of events) {
     pairs.push(['change', event.type]);
     for (const [name, value] of Object.entries(event.params)) {
@@ -152,6 +158,10 @@ export function readScenario(search: string | URLSearchParams): Scenario | null 
   if (county) household.county = county.toUpperCase();
   const zip = query.get('zip');
   if (zip) household.zipCode = zip;
+  const premium = number('esi_premium', 0);
+  if (household.hasESI && premium > 0) household.esiPremium = premium;
+  const spousePremium = number('spouse_esi_premium', 0);
+  if (household.spouseHasESI && spousePremium > 0) household.spouseEsiPremium = spousePremium;
 
   const events = query
     .getAll('change')

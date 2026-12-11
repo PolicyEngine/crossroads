@@ -10,8 +10,17 @@ premium help (the credit is already in household_net_income).
 
 Marketplace premiums are policyengine-us's benchmark (second-lowest-cost
 silver) premium, which it assigns to everyone not on Medicaid, CHIP, a Basic
-Health Program, Medicare or employer coverage. Employer coverage premiums
-are not modeled.
+Health Program, Medicare or employer coverage. Employer plan premiums are
+the employee's share the household enters; Crossroads subtracts them too,
+and policyengine-us takes them out of taxable wages (they are paid before
+tax).
+
+Coverage can change during the year. When an event splits the year into
+months (Losing employment), compare.run_household sets each month's
+Medicaid, CHIP and Basic Health Program eligibility from that month's income,
+as those programs do (42 CFR 435.603(h)), and the premium tax credit from
+the year's income over the months of marketplace coverage, as 26 CFR
+1.36B-3 does.
 """
 
 from __future__ import annotations
@@ -90,13 +99,18 @@ def coverage_label(
     return "other"
 
 
-def health_premiums(premiums: float, ptc: float, state_assistance: float) -> dict[str, float]:
+def health_premiums(premiums: float, ptc: float, state_assistance: float,
+                    employer: float = 0.0) -> dict[str, float]:
     """Marketplace premium, the credit and state help (capped at the premium
-    left after the credit), and the premium the household pays."""
+    left after the credit), the premium left to pay, employer plan premiums
+    and the total the household pays."""
     state_help = min(state_assistance, max(premiums - ptc, 0.0))
+    marketplace = premiums - ptc - state_help
     return {
         "marketplacePremiums": round(premiums, 2),
         "premiumTaxCredit": round(ptc, 2),
         "statePremiumAssistance": round(state_help, 2),
-        "netPremiums": round(premiums - ptc - state_help, 2),
+        "marketplaceNetPremiums": round(marketplace, 2),
+        "employerPremiums": round(employer, 2),
+        "netPremiums": round(marketplace + employer, 2),
     }

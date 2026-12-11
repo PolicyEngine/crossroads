@@ -43,10 +43,14 @@ function MoneyInput({
   value,
   onChange,
   autoFocus = false,
+  suffix = '/yr',
+  label,
 }: {
   value: string;
   onChange: (v: string) => void;
   autoFocus?: boolean;
+  suffix?: string;
+  label?: string;
 }) {
   return (
     <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-[#319795]/30 focus-within:border-[#319795] bg-white">
@@ -57,9 +61,33 @@ function MoneyInput({
         value={value}
         onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, ''))}
         autoFocus={autoFocus}
+        aria-label={label}
         className="flex-1 text-base px-3 py-2.5 focus:outline-none min-w-0"
       />
-      <span className="px-3 text-gray-400 text-xs bg-gray-50 border-l border-gray-200 py-2.5">/yr</span>
+      <span className="px-3 text-gray-400 text-xs bg-gray-50 border-l border-gray-200 py-2.5">{suffix}</span>
+    </div>
+  );
+}
+
+/** The employee's share of an employer plan premium, per month; optional. */
+export function PremiumField({
+  value,
+  onChange,
+  label,
+  hint = 'Your share of the premium, taken from pay. Optional: left blank, no employer premium is counted.',
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <div>
+      <div className="text-[10px] font-semibold uppercase tracking-widest text-gray-500 mb-1.5">
+        {label} (optional)
+      </div>
+      <MoneyInput value={value} onChange={onChange} suffix="/mo" label={`${label}, per month`} />
+      <p className="mt-1 text-xs text-gray-500">{hint}</p>
     </div>
   );
 }
@@ -92,6 +120,10 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
   const [hasESI, setHasESI] = useState(initial?.hasESI ?? false);
   const [spouseHasESI, setSpouseHasESI] = useState(initial?.spouseHasESI ?? false);
   const [esiTouched, setEsiTouched] = useState(editing);
+  const [esiPremium, setEsiPremium] = useState<string>(initial?.esiPremium ? String(initial.esiPremium) : '');
+  const [spouseEsiPremium, setSpouseEsiPremium] = useState<string>(
+    initial?.spouseEsiPremium ? String(initial.spouseEsiPremium) : '',
+  );
 
   const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(
     initial ? (initial.childAges.length > 0 ? 'yes' : null) : null,
@@ -116,6 +148,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
     if (esiTouched) {
       partial.hasESI = hasESI;
       partial.spouseHasESI = spouseHasESI;
+      Object.assign(partial, premiums(hasESI, spouseHasESI));
     }
     const enteredChildAges = childAges.map(Number).filter((n) => !isNaN(n));
     if (enteredChildAges.length > 0) partial.childAges = enteredChildAges;
@@ -139,12 +172,22 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
     onPartialChange?.(buildPartial({ filingStatus: status }));
   }
 
+  /** The premiums entered for the plans the household has (monthly). */
+  function premiums(selfESI: boolean, partnerESI: boolean): Pick<Household, 'esiPremium' | 'spouseEsiPremium'> {
+    const mine = parseInt(esiPremium, 10);
+    const theirs = parseInt(spouseEsiPremium, 10);
+    return {
+      esiPremium: selfESI && mine > 0 ? mine : undefined,
+      spouseEsiPremium: married && partnerESI && theirs > 0 ? theirs : undefined,
+    };
+  }
+
   function selectESI(selfESI: boolean, partnerESI: boolean) {
     setHasESI(selfESI);
     setSpouseHasESI(partnerESI);
     setEsiTouched(true);
     setStep(6);
-    onPartialChange?.(buildPartial({ hasESI: selfESI, spouseHasESI: partnerESI }));
+    onPartialChange?.(buildPartial({ hasESI: selfESI, spouseHasESI: partnerESI, ...premiums(selfESI, partnerESI) }));
   }
 
   function addChild() {
@@ -181,6 +224,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
       spouseIncome: married ? parseInt(spouseIncome, 10) || 0 : 0,
       hasESI,
       spouseHasESI: married ? spouseHasESI : false,
+      ...premiums(hasESI, married && spouseHasESI),
       childAges: numericChildAges,
       year,
     };
@@ -380,7 +424,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
         )}
 
         {step === 5 && !married && (
-          <div>
+          <form onSubmit={(e) => { e.preventDefault(); selectESI(true, false); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">
               Do you have health insurance through an employer?
             </h2>
@@ -388,7 +432,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
             <div className="flex flex-col gap-0">
               <button
                 type="button"
-                onClick={() => selectESI(true, false)}
+                onClick={() => { setHasESI(true); setEsiTouched(true); }}
                 className={optionClass(esiTouched && hasESI)}
               >
                 Yes
@@ -401,12 +445,22 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
                 No
               </button>
             </div>
+            {esiTouched && hasESI && (
+              <div className="mt-4 max-w-xs">
+                <PremiumField value={esiPremium} onChange={setEsiPremium} label="What you pay for it" />
+              </div>
+            )}
             <div className="flex justify-between mt-4">
               <button type="button" onClick={goBack} className="btn btn-ghost">
                 Back
               </button>
+              {esiTouched && hasESI && (
+                <button type="submit" className="btn btn-primary">
+                  Continue
+                </button>
+              )}
             </div>
-          </div>
+          </form>
         )}
 
         {step === 5 && married && (
@@ -425,6 +479,11 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
                 />
                 <span className="text-sm text-gray-700">I have employer coverage</span>
               </label>
+              {hasESI && (
+                <div className="ml-7 max-w-xs">
+                  <PremiumField value={esiPremium} onChange={setEsiPremium} label="What you pay for it" />
+                </div>
+              )}
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"
@@ -434,6 +493,15 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
                 />
                 <span className="text-sm text-gray-700">My spouse has employer coverage</span>
               </label>
+              {spouseHasESI && (
+                <div className="ml-7 max-w-xs">
+                  <PremiumField
+                    value={spouseEsiPremium}
+                    onChange={setSpouseEsiPremium}
+                    label="What your spouse pays for it"
+                  />
+                </div>
+              )}
             </div>
             <div className="flex justify-between mt-8">
               <button type="button" onClick={goBack} className="btn btn-ghost">

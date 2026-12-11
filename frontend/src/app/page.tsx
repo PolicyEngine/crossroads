@@ -449,9 +449,10 @@ function PartialSummary({ partial }: { partial: Partial<Household> }) {
     items.push({ label: 'Income', value: `$${total.toLocaleString()}/yr` });
   }
   if (partial.hasESI !== undefined || partial.spouseHasESI !== undefined) {
+    const premium = (partial.hasESI ? partial.esiPremium ?? 0 : 0) + (partial.spouseHasESI ? partial.spouseEsiPremium ?? 0 : 0);
     items.push({
       label: 'Job coverage',
-      value: partial.hasESI || partial.spouseHasESI ? 'Yes' : 'No',
+      value: partial.hasESI || partial.spouseHasESI ? (premium > 0 ? `Yes, $${premium.toLocaleString()}/mo` : 'Yes') : 'No',
     });
   }
   if (partial.childAges && partial.childAges.length > 0) {
@@ -558,6 +559,11 @@ function describeScenarioChanges(
         parts.push(`${spouseChildAges.length} child${spouseChildAges.length > 1 ? 'ren' : ''}`);
       }
       out.push({ label: 'Adding spouse', text: parts.length > 0 ? parts.join(', ') : 'New spouse' });
+      if (params.spouseHasESI) {
+        const premium = params.spouseEsiPremium as number | undefined;
+        const plan = params.joinSpousePlan ? 'joining spouse’s employer plan' : 'spouse has an employer plan';
+        out.push({ label: 'Coverage', text: premium ? `${plan}, $${premium.toLocaleString()}/mo` : plan });
+      }
       return out;
     }
     case 'divorce': {

@@ -33,10 +33,11 @@ from .household import Household, Person, county_code
 from .metadata import IN_NET_CATEGORIES, ROWS
 
 # Bump when the response shape changes, so cached responses aren't reused.
-RESPONSE_VERSION = 3
+RESPONSE_VERSION = 4
 
 MAX_CHILDREN = 10
 MAX_INCOME = 10_000_000
+MAX_MONTHLY_PREMIUM = 10_000
 MAX_EVENTS = 5
 
 
@@ -46,6 +47,11 @@ def _number(data: dict, key: str, default: float, low: float, high: float) -> fl
     if not low <= value <= high:
         raise ValueError(f"{key} must be between {low:,.0f} and {high:,.0f}")
     return value
+
+
+def _annual_premium(data: dict, key: str) -> float:
+    """A monthly employer plan premium from the request, as a year's worth."""
+    return 12 * _number(data, key, 0, 0, MAX_MONTHLY_PREMIUM)
 
 
 def create_household_from_request(data: dict) -> Household:
@@ -62,6 +68,7 @@ def create_household_from_request(data: dict) -> Household:
         employment_income=_number(data, "income", 0, 0, MAX_INCOME),
         is_tax_unit_head=True,
         has_esi=bool(data.get("hasESI", False)),
+        esi_premium=_annual_premium(data, "esiPremium"),
     )
     members = [head]
     if data.get("filingStatus", "single") in ("married_jointly", "married_separately"):
@@ -70,6 +77,7 @@ def create_household_from_request(data: dict) -> Household:
             employment_income=_number(data, "spouseIncome", 0, 0, MAX_INCOME),
             is_tax_unit_spouse=True,
             has_esi=bool(data.get("spouseHasESI", False)),
+            esi_premium=_annual_premium(data, "spouseEsiPremium"),
         ))
     child_ages = list(data.get("childAges") or [])
     if len(child_ages) > MAX_CHILDREN:
@@ -139,6 +147,8 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             spouse_children=[Person(age=int(a), has_esi=spouse_esi)
                              for a in params.get("spouseChildAges", [])],
             spouse_has_esi=spouse_esi,
+            spouse_esi_premium=_annual_premium(params, "spouseEsiPremium") if spouse_esi else 0.0,
+            join_spouse_plan=spouse_esi and bool(params.get("joinSpousePlan", False)),
         )
     if event_type == "changing_income":
         return IncomeChange(
@@ -197,7 +207,7 @@ def _events_from_request(data: dict, household: Household) -> list[LifeEvent]:
             prefix = f"Change {i + 1} ({event.name}): " if len(raw) > 1 else ""
             raise ValueError(prefix + "; ".join(errors))
         events.append(event)
-        current = event.apply(current)
+        current = event.apply_to_year(current)
     return events
 
 

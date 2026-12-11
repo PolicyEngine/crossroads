@@ -46,6 +46,18 @@ class LifeEvent(ABC):
         """
         ...
 
+    def apply_to_year(self, household: Household) -> Household:
+        """apply() to the household and, when an earlier event split the
+        year into months, to the household of each month too."""
+        after = self.apply(household)
+        if household.months is not None:
+            applied: dict[int, Household] = {}
+            for month in household.months:
+                if id(month) not in applied:
+                    applied[id(month)] = self.apply(month)
+            after.months = [applied[id(m)] for m in household.months]
+        return after
+
     def validate(self, household: Household) -> list[str]:
         """
         Validate that this life event can be applied to the household.
