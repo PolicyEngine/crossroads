@@ -69,6 +69,30 @@ describe('deep links', () => {
     expect(readScenario('?state=CA&income=1&esi_premium=150')?.household.esiPremium).toBeUndefined();
   });
 
+  it('carries a pregnancy, the bronze plan and who gives birth', () => {
+    const household: Household = { ...LA_HOUSEHOLD, pregnant: 'spouse', marketplacePlan: 'bronze' };
+    const events = [
+      { type: 'having_baby' as const, params: { numBabies: 2, birthParent: 'spouse' } },
+      { type: 'pregnancy' as const, params: { who: 'you' } },
+    ];
+    const query = scenarioQuery(household, events);
+    expect(query).toContain('&pregnant=spouse&plan=bronze&change=having_baby');
+    expect(readScenario(query)).toEqual({ household, events });
+    // A spouse's pregnancy needs a spouse; silver, the default, isn't written.
+    const single = readScenario('?state=TX&filing=single&pregnant=spouse&plan=silver')?.household;
+    expect(single?.pregnant).toBeUndefined();
+    expect(single?.marketplacePlan).toBeUndefined();
+    expect(scenarioQuery({ ...HOUSEHOLD, marketplacePlan: 'silver' }, [])).not.toContain('plan=');
+  });
+
+  it('offers becoming pregnant or no longer pregnant, not both', () => {
+    const types = (h: Household) => getAvailableEvents(h).map((e) => e.type);
+    expect(types(HOUSEHOLD)).toContain('pregnancy');
+    expect(types(HOUSEHOLD)).not.toContain('ending_pregnancy');
+    expect(types({ ...HOUSEHOLD, pregnant: 'you' })).toContain('ending_pregnancy');
+    expect(types({ ...HOUSEHOLD, pregnant: 'you' })).not.toContain('pregnancy');
+  });
+
   it('carries children off the plan, a new job and start months', () => {
     const household: Household = { ...LA_HOUSEHOLD, childrenOnPlan: false, esiFamilyPremium: 400 };
     const events = [

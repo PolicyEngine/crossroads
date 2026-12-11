@@ -20,6 +20,10 @@ class Person:
     social_security_retirement: float = 0.0
     unemployment_compensation: float = 0.0
     is_pregnant: bool = False
+    # Gave birth within the last 12 months: Medicaid's pregnancy coverage
+    # continues through the state's postpartum period, and WIC serves
+    # postpartum mothers (policyengine-us under_12_months_postpartum).
+    postpartum: bool = False
     is_tax_unit_head: bool = False
     is_tax_unit_spouse: bool = False
     has_esi: bool = False  # Covered by an employer-sponsored health plan
@@ -70,6 +74,8 @@ class Person:
         }
         if self.is_pregnant:
             result["is_pregnant"] = {year: True}
+        if self.postpartum:
+            result["under_12_months_postpartum"] = {year: True}
         # Employer coverage bars the premium tax credit and takes the person
         # out of the marketplace (policyengine-us is_aca_eshi_eligible).
         result["has_esi"] = {year: self.has_esi}
@@ -106,6 +112,11 @@ class Household:
     # Children are on an adult's employer plan when one has employer coverage,
     # unless this is False (for instance, children on CHIP instead).
     children_on_plan: bool = True
+    # The marketplace plan the household picks: "silver" (the benchmark,
+    # second-lowest-cost silver plan) or "bronze" (the lowest-cost bronze
+    # plan). policyengine-us prices it and limits the premium tax credit
+    # to its premium (26 U.S.C. 36B(b)(2)).
+    marketplace_plan: str = "silver"
     # Health coverage can change during the year. When an event splits the
     # year (Losing employment), months holds the household as it stands in
     # each of the 12 months, with incomes at that month's annual rate; the
@@ -187,6 +198,8 @@ class Household:
                 dependents.append(person_id)
 
         tax_unit = {"members": tax_unit_members}
+        if self.marketplace_plan == "bronze":
+            tax_unit["selected_marketplace_plan_category"] = {self.year: "BRONZE"}
         # Mark head/spouse roles on the people, not on tax_unit
         if head:
             people[head]["is_tax_unit_head"] = {self.year: True}
@@ -222,6 +235,7 @@ class Household:
             county=self.county,
             zip_code=self.zip_code,
             children_on_plan=self.children_on_plan,
+            marketplace_plan=self.marketplace_plan,
         )
         if self.months is not None:
             copies: dict[int, Household] = {}

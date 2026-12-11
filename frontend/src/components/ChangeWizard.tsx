@@ -6,6 +6,7 @@ import { getAvailableEvents, isMarried } from '@/lib/events';
 import { DEFAULT_YEAR, ESI_AFFORDABILITY } from '@/lib/states';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
 import { MONTH_NAMES } from '@/lib/format';
+import { track } from '@/lib/analytics';
 import { PremiumField } from './HouseholdWizard';
 import CountyPicker from './CountyPicker';
 
@@ -107,8 +108,13 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
   const married = isMarried(household);
 
-  // having_baby
+  // having_baby: who gives birth, when no one in the household is pregnant
+  // yet ('none' for an adoption or a birth outside the household).
   const [numBabies, setNumBabies] = useState(1);
+  const [birthParent, setBirthParent] = useState<'none' | 'you' | 'spouse'>('none');
+  // pregnancy
+  const [pregnancyWho, setPregnancyWho] = useState<'you' | 'spouse'>('you');
+  const pregnantName = household.pregnant === 'spouse' ? 'your spouse' : 'you';
 
   // getting_married
   const [spouseAge, setSpouseAge] = useState('30');
@@ -181,6 +187,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
   function resetEventFields() {
     setNumBabies(1);
+    setBirthParent('none');
+    setPregnancyWho('you');
     setSpouseAge('30');
     setSpouseIncome('');
     setSpouseHasESI(false);
@@ -219,6 +227,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   }
 
   function pickEvent(t: LifeEventType) {
+    track.changeSelected(t);
     setEventType(t);
     setStep(2);
   }
@@ -226,7 +235,12 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   function buildParams(): Record<string, unknown> {
     switch (eventType) {
       case 'having_baby':
-        return { numBabies };
+        // With someone pregnant, the birth is theirs (the backend's default).
+        return !household.pregnant && birthParent !== 'none' ? { numBabies, birthParent } : { numBabies };
+      case 'pregnancy':
+        return married ? { who: pregnancyWho } : {};
+      case 'ending_pregnancy':
+        return {};
       case 'getting_married': {
         const params: Record<string, unknown> = {
           spouseAge: parseInt(spouseAge, 10) || 30,
@@ -319,6 +333,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         return true;
       }
       case 'having_baby':
+      case 'pregnancy':
+      case 'ending_pregnancy':
       case 'divorce':
       case 'losing_esi':
         return true;
@@ -465,6 +481,60 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                     <option value={3}>3 (triplets)</option>
                   </select>
                 </div>
+              )}
+              {eventType === 'having_baby' && household.pregnant && (
+                <p className="text-sm text-gray-600 max-w-md">
+                  The birth ends {household.pregnant === 'spouse' ? 'your spouse’s' : 'your'} pregnancy. Medicaid’s
+                  pregnancy coverage continues through the state’s postpartum period.
+                </p>
+              )}
+              {eventType === 'having_baby' && !household.pregnant && (
+                <div className="max-w-md">
+                  <FieldLabel>Who gives birth</FieldLabel>
+                  <select
+                    value={birthParent}
+                    onChange={(e) => setBirthParent(e.target.value as 'none' | 'you' | 'spouse')}
+                    className={inputClass()}
+                  >
+                    <option value="none">No one in the household (for instance, an adoption)</option>
+                    <option value="you">Me</option>
+                    {married && <option value="spouse">My spouse</option>}
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">
+                    After a birth, Medicaid’s pregnancy coverage continues through the state’s postpartum period, and
+                    WIC serves new mothers.
+                  </p>
+                </div>
+              )}
+
+              {eventType === 'pregnancy' && (
+                <div className="max-w-md">
+                  {married && (
+                    <div className="max-w-xs mb-3">
+                      <FieldLabel>Who is pregnant</FieldLabel>
+                      <select
+                        value={pregnancyWho}
+                        onChange={(e) => setPregnancyWho(e.target.value as 'you' | 'spouse')}
+                        autoFocus
+                        className={inputClass()}
+                      >
+                        <option value="you">Me</option>
+                        <option value="spouse">My spouse</option>
+                      </select>
+                    </div>
+                  )}
+                  <p className="text-sm text-gray-600">
+                    The pregnancy is counted for the whole year. Medicaid covers pregnancy at higher incomes than other
+                    adults and counts the baby in the household; WIC serves pregnant people.
+                  </p>
+                </div>
+              )}
+
+              {eventType === 'ending_pregnancy' && (
+                <p className="text-sm text-gray-600 max-w-md">
+                  The pregnancy ends without a birth, and Medicaid’s pregnancy coverage no longer applies to{' '}
+                  {pregnantName}. For a birth, pick Having a baby instead.
+                </p>
               )}
 
               {eventType === 'getting_married' && (
@@ -992,6 +1062,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 function getStep2Heading(eventType: LifeEventType): string {
   switch (eventType) {
     case 'having_baby': return 'Tell us about the new arrival';
+    case 'pregnancy': return 'About the pregnancy';
+    case 'ending_pregnancy': return 'Confirm';
     case 'getting_married': return 'Tell us about your future spouse';
     case 'divorce': return 'A few details about the split';
     case 'moving_states': return 'Where are you moving?';

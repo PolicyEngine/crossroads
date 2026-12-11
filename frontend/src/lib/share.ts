@@ -8,7 +8,8 @@ import { DEFAULT_YEAR } from '@/lib/states';
 //    &income=40000&change=losing_employment&losing_employment.weeksOut=39
 //
 // Married households add spouse_age and spouse_income; children=4,9 lists
-// child ages; esi=you|spouse|both marks employer coverage. Each change is a
+// child ages; esi=you|spouse|both marks employer coverage; pregnant=you|spouse
+// marks a pregnancy; plan=bronze picks the bronze marketplace plan. Each change is a
 // change=<type> entry, in order, and its settings are <type>.<setting>. A
 // link with a household and no change opens the change step.
 //
@@ -27,6 +28,7 @@ type ParamType = 'number' | 'numbers' | 'boolean' | 'string';
 // The change settings a link carries, by name, and how to read them back.
 const PARAM_TYPES: Record<string, ParamType> = {
   numBabies: 'number',
+  birthParent: 'string',
   spouseAge: 'number',
   spouseIncome: 'number',
   spouseHasESI: 'boolean',
@@ -92,6 +94,10 @@ export function scenarioQuery(household: Household, events: SelectedEvent[]): st
   if (household.childrenOnPlan === false && household.childAges.length > 0 && (household.hasESI || spouseESI)) {
     pairs.push(['children_on_plan', 'no']);
   }
+  if (household.pregnant === 'you' || (household.pregnant === 'spouse' && married)) {
+    pairs.push(['pregnant', household.pregnant]);
+  }
+  if (household.marketplacePlan === 'bronze') pairs.push(['plan', 'bronze']);
   for (const event of events) {
     pairs.push(['change', event.type]);
     for (const [name, value] of Object.entries(event.params)) {
@@ -192,6 +198,9 @@ export function readScenario(search: string | URLSearchParams): Scenario | null 
   if (query.get('children_on_plan') === 'no' && covered && household.childAges.length > 0) {
     household.childrenOnPlan = false;
   }
+  const pregnant = query.get('pregnant');
+  if (pregnant === 'you' || (pregnant === 'spouse' && married)) household.pregnant = pregnant;
+  if (query.get('plan') === 'bronze') household.marketplacePlan = 'bronze';
 
   const events = query
     .getAll('change')

@@ -56,6 +56,7 @@ HEALTH_ROWS = [
     ("marketplace_premiums", "Marketplace premiums (after credits)", "health", 1),
     ("employer_premiums", "Employer plan premiums", "health", 1),
     ("cobra_premiums", "COBRA premiums", "health", 1),
+    ("chip_premiums", "CHIP premiums and enrollment fees", "health", 1),
 ]
 
 ROWS = INCOME_ROWS + BENEFIT_ROWS + TAX_ROWS + CREDIT_ROWS + RESIDUAL_ROWS + HEALTH_ROWS

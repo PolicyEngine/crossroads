@@ -27,6 +27,7 @@ from .health import (
     affordable_offer,
     coverage_label,
     health_premiums,
+    plan_prices,
 )
 from .household import Household
 from .metadata import (
@@ -42,6 +43,11 @@ from .metadata import (
 )
 from .simulation import merge_situations, simulation
 
+# Marketplace plan prices over the months on the marketplace: the
+# benchmark silver and lowest-cost bronze premiums (monthly variables, summed
+# over the year) and the credit before it is limited to the picked plan's
+# premium.
+PLAN_VARIABLES = ("slcsp", "lcbp", "aca_ptc")
 TOTAL_VARIABLES = (
     "household_net_income",
     "household_market_income",
@@ -50,7 +56,11 @@ TOTAL_VARIABLES = (
     "household_tax_before_refundable_credits",
     "premium_tax_credit_in_force",
     "selected_marketplace_plan_premium_proxy",
-) + STATE_PREMIUM_ASSISTANCE
+    # CHIP premiums and enrollment fees, in the states that charge them;
+    # policyengine-us counts them in household_health_costs, which net income
+    # leaves out unless health benefits are counted as income.
+    "chip_premium",
+) + STATE_PREMIUM_ASSISTANCE + PLAN_VARIABLES
 
 # Kept for callers of the earlier API: the policyengine-us variables read.
 OUTPUT_VARIABLES = list(TOTAL_VARIABLES) + ROW_VARIABLES
@@ -76,7 +86,8 @@ MONTHLY_BENEFITS = ("snap", "wic", "ssi", "tanf")
 MARKETPLACE_VARIABLES = (
     "premium_tax_credit_in_force",
     "selected_marketplace_plan_premium_proxy",
-) + STATE_PREMIUM_ASSISTANCE
+    "chip_premium",
+) + STATE_PREMIUM_ASSISTANCE + PLAN_VARIABLES
 
 
 def _marketplace(values: dict[str, float], employer: float = 0.0) -> dict[str, float]:
@@ -85,6 +96,7 @@ def _marketplace(values: dict[str, float], employer: float = 0.0) -> dict[str, f
         values["premium_tax_credit_in_force"],
         sum(values[v] for v in STATE_PREMIUM_ASSISTANCE),
         employer,
+        chip=values["chip_premium"],
     )
 
 
@@ -111,6 +123,7 @@ def summarize(values: dict[str, float], health: dict[str, float] | None = None,
     rows["marketplace_premiums"] = health["marketplaceNetPremiums"]
     rows["employer_premiums"] = health["employerPremiums"]
     rows["cobra_premiums"] = health["cobraPremiums"]
+    rows["chip_premiums"] = health["chipPremiums"]
     return {
         "netIncome": round(before_health - health["netPremiums"], 2),
         "netIncomeBeforeHealth": round(before_health, 2),
@@ -264,7 +277,9 @@ def run_household(household: Household) -> dict[str, Any]:
             sum(values[v] for v in STATE_PREMIUM_ASSISTANCE),
             employer,
             cobra,
+            values["chip_premium"],
         )
+        plans = plan_prices(values["slcsp"], values["lcbp"], values["aca_ptc"], household.marketplace_plan)
         labels = [(_with_cobra(_coverage_labels(sim, year), household), 12)]
     else:
         eligibility = {v: sim.calculate(v, year) for v in MONTHLY_ELIGIBILITY} if split else None
@@ -297,7 +312,8 @@ def run_household(household: Household) -> dict[str, Any]:
             v: health_sim.calculate(v, year, map_to="household") for v in MARKETPLACE_VARIABLES
         }
         run_labels = _coverage_labels(health_sim, year)
-        totals = {"premiums": 0.0, "ptc": 0.0, "state": 0.0}
+        totals = {"premiums": 0.0, "ptc": 0.0, "state": 0.0, "chip": 0.0,
+                  "silver": 0.0, "bronze": 0.0, "credit": 0.0}
         labels = []
         for g, (h, months) in enumerate(groups):
             slot, credit_slot = slots[g]
@@ -312,11 +328,19 @@ def run_household(household: Household) -> dict[str, Any]:
             totals["premiums"] += share * part["marketplacePremiums"]
             totals["ptc"] += share * part["premiumTaxCredit"]
             totals["state"] += share * part["statePremiumAssistance"]
+            totals["chip"] += share * float(health_values["chip_premium"][slot])
+            totals["silver"] += share * float(health_values["slcsp"][slot])
+            totals["bronze"] += share * float(health_values["lcbp"][slot])
+            totals["credit"] += share * float(health_values["aca_ptc"][credit_slot])
             labels.append((_with_cobra(run_labels[n * slot:n * (slot + 1)], h), months))
-        health = health_premiums(totals["premiums"], totals["ptc"], totals["state"], employer, cobra)
+        health = health_premiums(totals["premiums"], totals["ptc"], totals["state"], employer, cobra,
+                                 totals["chip"])
+        plans = plan_prices(totals["silver"], totals["bronze"], totals["credit"], household.marketplace_plan)
 
     summary = summarize(values, health=health)
     summary["coverage"] = _coverage(household, labels)
+    if plans:
+        summary["planPrices"] = plans
     # The latest month's offer, with the months it stands.
     offer = next((o for o in reversed(offers) if o), None)
     if offer:

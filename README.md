@@ -55,17 +55,21 @@ Without a county, marketplace premiums use the state's first county in the model
 | `NewJob` | A new job for the head or spouse from a start month, replacing any current pay, with or without the new job's employer plan (`hasESI`, `esiPremium`, `spouseJoins`, `familyPremium`); a plan through the old job ends when the new one has none |
 | `LosingEmployment` | Weeks without pay for one earner, with state unemployment insurance estimated from the state's benefit formula and the wages given; optional part-time pay. Coverage follows the months out of work, or a plan through the job continues through COBRA (`cobra`, `cobraPremium`) (see Health coverage below). |
 | `LosingESI` | Ends employer coverage for the head, the spouse or both; children, and a spouse on the other's plan, lose it when no adult keeps a plan through their own job |
-| `NewChild` | Adds one to three newborns |
+| `NewChild` | Adds one to three newborns. A birth parent (`birthParent`; by default whoever in the household is pregnant) is no longer pregnant and starts the postpartum period; with none (an adoption), no one does |
+| `Pregnancy`, `EndingPregnancy` | A member becomes pregnant (`who`) or is no longer pregnant with no birth. The household's `pregnant` (`you` or `spouse`) marks a pregnancy at the start |
 | `Marriage`, `Divorce` | Combines or splits households |
 | `Move` | Moves to another county or state |
-| `Pregnancy`, `JobChange`, `Unemployment`, `Retirement`, `MedicareTransition`, `ChildAgingOut` | Available in the package, not offered on the site |
+| `JobChange`, `Unemployment`, `Retirement`, `MedicareTransition`, `ChildAgingOut` | Available in the package, not offered on the site |
 
 `Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 and 2027 tax years in all 50 states and DC. policyengine-us adds its own estimate of state unemployment insurance to income when a person reports none; `LosingEmployment` reports the benefit it computes, so it is counted once. For 2027, states that haven't published 2027 benefit amounts use their latest values. The site offers tax years 2025 to 2027.
 
 ## What the results count
 
-- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help, minus employer plan and COBRA premiums. The premium tax credit is netted against premiums, not counted as a tax credit.
+- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help, minus employer plan and COBRA premiums, minus CHIP premiums and enrollment fees. The premium tax credit is netted against premiums, not counted as a tax credit.
 - **Medicaid and CHIP** are not given a dollar value. Moving from a marketplace plan to Medicaid shows as the premium saved, not as a loss of the tax credit.
+- **CHIP premiums and enrollment fees** come from policyengine-us's `chip_premium`, in the 17 states it models them for, capped at 5% of family income (42 CFR 457.560). policyengine-us counts them in `household_health_costs`, which its net income leaves out unless health benefits are counted, so Crossroads subtracts them itself.
+- **Marketplace plans**: the household picks the benchmark silver plan (the default) or the lowest-cost bronze plan (`marketplacePlan`). policyengine-us prices the plan (`selected_marketplace_plan_category`; bronze from `lcbp`) and limits the credit to its premium (26 U.S.C. 36B(b)(2)). Each side also returns `planPrices`: both plans' premiums before and after the credit (`aca_ptc`, set by the silver benchmark) for the months on the marketplace. Deductibles and other cost sharing are not modeled.
+- **Pregnancy** counts for the whole year: Medicaid's pregnancy group, with higher income limits and the unborn child in the household size, and WIC. After a birth, the parent is postpartum (`under_12_months_postpartum`): Medicaid's pregnancy coverage continues through the state's postpartum period, and WIC serves postpartum mothers.
 - **Employer coverage** (`has_esi`) makes the person ineligible for the premium tax credit. Employer plan premiums count only when entered (the employee's share, monthly in requests and links); policyengine-us takes them out of taxable wages, since they are paid before tax. When both spouses are on one plan, `sharedPlan` (`you` or `spouse`) says whose job it comes through, so a job loss ends it for both.
 - **An employer offer not taken**: when someone holds a plan and a spouse or the children aren't on it (`childrenOnPlan: false`; children are on an adult's plan by default), the family coverage premium (`esiFamilyPremium`, `spouseEsiFamilyPremium`; at marriage `familyPremium` for your plan or `spouseFamilyPremium` for the spouse's; `familyPremium` on a new job) is tested against the required contribution percentage of household income: 9.02% for 2025, 9.96% for 2026 and 10.22% for 2027 (Rev. Procs. 2024-35, 2025-25 and 2026-26). An affordable offer bars the credit for family members who don't take it (26 CFR 1.36B-2(c)(3)(v)); they are shown on the marketplace at the full premium. policyengine-us has no parameter for the percentage yet (policyengine-us #12326), so it lives in `crossroads/health.py`. Without an entered premium, no offer is tested. When coverage changes during the year, the results report the latest offer and the months it stands.
 - **COBRA**: a job loss can keep the plan through COBRA for the months out of work at the premium entered (after tax), instead of moving to the marketplace or Medicaid.
@@ -99,6 +103,10 @@ Both the Modal app and the Flask app take the same JSON.
 
 The response holds `before`, `after`, `diff`, `metrics` (one row per income, benefit, tax, credit and premium line, with `inNet` marking rows inside net income), `unemployment` (one estimate per job loss) and `model` (`policyengineUs`, `year`). Validation errors return status 400 with `{"error": "..."}`. The API stores nothing; the Modal app keeps an in-memory cache keyed by the request and the model version.
 
+## Usage tracking
+
+The site reports usage to PolicyEngine's Google Analytics property, which Teamverse's tool report reads, grouped by `tool_name` (`crossroads`). `frontend/src/lib/analytics.ts` sends `wizard_complete`, `life_event_selected`, `simulation_run` (with `source`: the form, a shared link or a plan switch), `simulation_complete`, `simulation_error`, `share_click`, `plan_picked` and `cliff_chart_opened`; the tag in `app/layout.tsx` adds page views, scroll depth, time on the tool and outbound clicks. Events carry change types, state and tax year only, never incomes, ages, premiums, counties or results. The address holds the household for sharing, so the page view is sent without the query, and the site updates the address with the browser's own `replaceState`, which the tag doesn't see (it would otherwise send the full address as a new page view).
+
 ## Deep links
 
 The address always holds the household and its changes, so any result can be shared, cited or edited by hand:
@@ -108,7 +116,7 @@ The address always holds the household and its changes, so any result can be sha
  &change=losing_employment&losing_employment.weeksOut=39
 ```
 
-- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage, `esi_plan=you|spouse` says whose job one shared plan comes through, `esi_premium` and `spouse_esi_premium` give the monthly premiums paid for it, `esi_family_premium` and `spouse_esi_family_premium` the monthly cost of family coverage for those not on the plan, and `children_on_plan=no` says the children aren't on it.
+- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage, `esi_plan=you|spouse` says whose job one shared plan comes through, `esi_premium` and `spouse_esi_premium` give the monthly premiums paid for it, `esi_family_premium` and `spouse_esi_family_premium` the monthly cost of family coverage for those not on the plan, and `children_on_plan=no` says the children aren't on it. `pregnant=you|spouse` marks a pregnancy, and `plan=bronze` picks the bronze marketplace plan.
 - Changes: one `change=<type>` per change, in order. Each setting is `<type>.<setting>`, using the API's parameter names, such as `moving_states.newState=TX`.
 - A link with a household and no change opens the change step.
 - Older `?s=` links still open.

@@ -22,11 +22,17 @@ export interface Household {
   /** False when the children aren't on the employer plan (for instance, on CHIP instead). */
   childrenOnPlan?: boolean;
   spouseEsiFamilyPremium?: number;
+  /** Who in the household is pregnant now, if anyone. */
+  pregnant?: 'you' | 'spouse';
+  /** The marketplace plan picked: the benchmark silver plan (the default) or the lowest-cost bronze plan. */
+  marketplacePlan?: 'silver' | 'bronze';
   year: number;
 }
 
 export type LifeEventType =
   | 'having_baby'
+  | 'pregnancy'
+  | 'ending_pregnancy'
   | 'moving_states'
   | 'getting_married'
   | 'changing_income'
@@ -93,8 +99,25 @@ export interface HealthPremiums {
   employerPremiums: number;
   /** COBRA premiums for the months out of work, as entered. */
   cobraPremiums: number;
-  /** Everything the household pays: marketplace (after credits) plus employer. */
+  /** CHIP premiums and enrollment fees, in the states that charge them. */
+  chipPremiums: number;
+  /** Everything the household pays: marketplace (after credits), employer, COBRA and CHIP. */
   netPremiums: number;
+}
+
+export interface PlanPrice {
+  /** A year's worth for the months on the marketplace. */
+  premium: number;
+  afterCredit: number;
+}
+
+/** What the benchmark silver and lowest-cost bronze plans cost the household's marketplace enrollees. */
+export interface PlanPrices {
+  selected: 'silver' | 'bronze';
+  /** The premium tax credit, set by the silver benchmark whichever plan is picked. */
+  credit: number;
+  silver: PlanPrice;
+  bronze: PlanPrice | null;
 }
 
 export interface ScenarioTotals {
@@ -109,6 +132,8 @@ export interface ScenarioTotals {
   employerOffer?: EmployerOffer;
   /** The year ended under the poverty line, and the credit paid in advance was kept. */
   belowPovertyLineCreditKept?: boolean;
+  /** Present when someone is on the marketplace. */
+  planPrices?: PlanPrices;
 }
 
 export interface EmployerOffer {
@@ -160,6 +185,16 @@ export const LIFE_EVENTS: LifeEvent[] = [
     type: 'having_baby',
     label: 'Having a baby',
     description: 'Add a new child to your household',
+  },
+  {
+    type: 'pregnancy',
+    label: 'Becoming pregnant',
+    description: 'Medicaid’s higher income limits for pregnancy, and WIC',
+  },
+  {
+    type: 'ending_pregnancy',
+    label: 'No longer pregnant',
+    description: 'A pregnancy ends without a birth',
   },
   {
     type: 'getting_married',

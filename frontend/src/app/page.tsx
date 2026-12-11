@@ -8,12 +8,17 @@ import { Household, LifeEventType, SimulationResult, SelectedEvent, LIFE_EVENTS,
 import { readScenario, scenarioQuery } from '@/lib/share';
 import { CountyList, countyName, useCounties } from '@/lib/counties';
 import { MONTH_NAMES } from '@/lib/format';
+import { replaceAddress, track } from '@/lib/analytics';
 
 interface SavedScenario {
   id: string;
+  /** The household it ran for: picking the other marketplace plan reruns it with a new one. */
+  household: Household;
   events: SelectedEvent[];
   result: SimulationResult;
 }
+
+type RunSource = 'form' | 'link' | 'plan';
 
 function newScenarioId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -42,11 +47,13 @@ export default function Home() {
   const showScenarioInAddress = (h: Household, events: SelectedEvent[]) => {
     const query = scenarioQuery(h, events);
     setShareUrl(`${window.location.origin}${window.location.pathname}${query}`);
-    window.history.replaceState({}, '', query);
+    replaceAddress(query);
   };
 
-  const runSimulation = useCallback(async (h: Household, events: SelectedEvent[]) => {
+  const runSimulation = useCallback(async (h: Household, events: SelectedEvent[], source: RunSource = 'form') => {
     if (events.length === 0) return;
+    const types = events.map((e) => e.type);
+    track.simulationRun(types, h.state, h.year, source);
     setIsLoading(true);
     setError(null);
     try {
@@ -65,11 +72,19 @@ export default function Home() {
         body: JSON.stringify(body),
       });
       const data = await response.json();
-      if (data.error) throw new Error(data.error);
-      if (!data.before || !data.after) throw new Error('Invalid response from simulation');
+      if (data.error) {
+        // The backend's validation messages come back with a 4xx status.
+        track.simulationError(types, response.status >= 400 && response.status < 500 ? 'validation' : 'server');
+        throw new Error(data.error);
+      }
+      if (!data.before || !data.after) {
+        track.simulationError(types, 'server');
+        throw new Error('Invalid response from simulation');
+      }
+      track.simulationComplete(types);
 
       const id = newScenarioId();
-      setScenarios((prev) => [...prev, { id, events, result: data }]);
+      setScenarios((prev) => [...prev, { id, household: h, events, result: data }]);
       setCurrentScenarioId(id);
 
       showScenarioInAddress(h, events);
@@ -80,11 +95,12 @@ export default function Home() {
     }
   }, []);
 
-  const restoreScenario = useCallback((s: SavedScenario, h: Household) => {
+  const restoreScenario = useCallback((s: SavedScenario) => {
     setCurrentScenarioId(s.id);
+    setHousehold(s.household);
     setAppliedEvents(s.events);
     setError(null);
-    showScenarioInAddress(h, s.events);
+    showScenarioInAddress(s.household, s.events);
   }, []);
 
   const removeScenario = useCallback((id: string) => {
@@ -107,20 +123,32 @@ export default function Home() {
       setHousehold(scenario.household);
       if (scenario.events.length > 0) {
         setAppliedEvents(scenario.events);
-        runSimulation(scenario.household, scenario.events);
+        runSimulation(scenario.household, scenario.events, 'link');
       }
     }
   }, [runSimulation]);
 
   const handleWizardComplete = (h: Household) => {
+    track.householdComplete(h.state, h.year);
     setEditingHousehold(false);
     setHousehold(h);
     // The address holds the household from here on, so it can be shared.
-    window.history.replaceState({}, '', scenarioQuery(h, []));
+    replaceAddress(scenarioQuery(h, []));
     setAppliedEvents([]);
     setScenarios([]);
     setCurrentScenarioId(null);
     setError(null);
+  };
+
+  // The marketplace plan picked: rerun the same changes with the other plan.
+  const handlePickPlan = (plan: 'silver' | 'bronze') => {
+    if (!household || appliedEvents.length === 0) return;
+    track.planPicked(plan);
+    const h: Household = { ...household };
+    if (plan === 'bronze') h.marketplacePlan = 'bronze';
+    else delete h.marketplacePlan;
+    setHousehold(h);
+    runSimulation(h, appliedEvents, 'plan');
   };
 
   const handleRun = () => {
@@ -152,7 +180,7 @@ export default function Home() {
     setCurrentScenarioId(null);
     setError(null);
     setShareUrl(null);
-    window.history.replaceState({}, '', household ? scenarioQuery(household, []) : window.location.pathname);
+    replaceAddress(household ? scenarioQuery(household, []) : window.location.pathname);
   };
 
   const handleReset = () => {
@@ -164,7 +192,7 @@ export default function Home() {
     setCurrentScenarioId(null);
     setError(null);
     setShareUrl(null);
-    window.history.replaceState({}, '', window.location.pathname);
+    replaceAddress(window.location.pathname);
   };
 
   const eventsLabel = describeEvents(appliedEvents);
@@ -349,6 +377,7 @@ export default function Home() {
               shareUrl={shareUrl}
               onTryAnother={handleTryAnother}
               onReset={handleReset}
+              onPickPlan={handlePickPlan}
             />
           </div>
         )}
@@ -364,7 +393,7 @@ export default function Home() {
                 <ScenarioCard
                   key={s.id}
                   scenario={s}
-                  onClick={() => restoreScenario(s, household)}
+                  onClick={() => restoreScenario(s)}
                   onRemove={() => removeScenario(s.id)}
                 />
               ))}
@@ -416,6 +445,8 @@ function householdSummaryLine(h: Household, counties: CountyList | null): string
   if (h.childAges.length > 0) {
     parts.push(`${h.childAges.length} child${h.childAges.length > 1 ? 'ren' : ''}`);
   }
+  if (h.pregnant) parts.push(h.pregnant === 'spouse' && married ? 'Spouse pregnant' : 'Pregnant');
+  if (h.marketplacePlan === 'bronze') parts.push('Bronze marketplace plan');
   return parts.join(' · ');
 }
 
@@ -555,8 +586,16 @@ function describeScenarioChanges(
     case 'having_baby': {
       const n = (params.numBabies as number) ?? 1;
       out.push({ label: 'New baby', text: n === 1 ? '1 baby' : `${n} babies` });
+      const parent = (params.birthParent as string | undefined) ?? household.pregnant;
+      if (parent) out.push({ label: 'Birth', text: parent === 'spouse' ? 'Your spouse gives birth' : 'You give birth' });
       return out;
     }
+    case 'pregnancy':
+      out.push({ label: 'Pregnancy', text: params.who === 'spouse' ? 'Your spouse' : 'You' });
+      return out;
+    case 'ending_pregnancy':
+      out.push({ label: 'Pregnancy', text: 'Ends without a birth' });
+      return out;
     case 'getting_married': {
       const spouseAge = params.spouseAge as number | undefined;
       const spouseIncome = params.spouseIncome as number | undefined;

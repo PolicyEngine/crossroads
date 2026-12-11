@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { BenefitMetric, EmployerOffer, Household, PersonCoverage, ScenarioTotals, SimulationResult } from '@/types';
+import { BenefitMetric, EmployerOffer, Household, PersonCoverage, PlanPrices, ScenarioTotals, SimulationResult } from '@/types';
+import { track } from '@/lib/analytics';
 import { coverageName, formatChange, formatCurrency, noPremiumCoverage } from '@/lib/format';
 import CliffChart from './CliffChart';
 import UnemploymentPanel from './UnemploymentPanel';
@@ -24,6 +25,8 @@ interface ResultsViewProps {
   shareUrl: string | null;
   onTryAnother: () => void;
   onReset: () => void;
+  /** Rerun with the other marketplace plan. */
+  onPickPlan?: (plan: 'silver' | 'bronze') => void;
 }
 
 // Taxes and health premiums lower net income; the other in-net rows raise it.
@@ -41,7 +44,9 @@ const ROW_TOOLTIPS: Record<string, string> = {
   state_income_tax: 'State income tax after state credits; negative when refundable credits exceed tax.',
   employee_payroll_tax: 'Social Security and Medicare taxes withheld from wages.',
   marketplace_premiums:
-    'Benchmark marketplace premiums for the months of marketplace coverage, less the premium tax credit and any state premium help.',
+    'Premiums for the marketplace plan picked (the benchmark silver plan unless bronze is picked), for the months of marketplace coverage, less the premium tax credit and any state premium help.',
+  chip_premiums:
+    'CHIP premiums or enrollment fees, in the states that charge them. Federal rules cap them at 5% of family income.',
   employer_premiums:
     'The share of employer plan premiums you entered, for the months the plan covers. They are paid before tax, which lowers income and payroll taxes.',
   cobra_premiums: 'The COBRA premium you entered, for the months out of work. It is paid after tax.',
@@ -177,9 +182,10 @@ function CoverageCard({
       )}
       <div className="mt-3 space-y-1.5 text-xs text-gray-500">
         <p>
-          Net income after health premiums counts no premium for {noPremiumCoverage(afterState)} coverage and the
-          benchmark silver-plan premium, less the premium tax credit and any state premium help, for a marketplace
-          plan. Medicaid and CHIP are not given a dollar value. Federal rules limit Medicaid premiums and cost
+          Net income after health premiums counts no premium for {noPremiumCoverage(afterState)} coverage, the
+          premium of the marketplace plan picked (the benchmark silver plan unless bronze is picked), less the
+          premium tax credit and any state premium help, and CHIP premiums or enrollment fees in the states that
+          charge them. Medicaid and CHIP are not given a dollar value. Federal rules limit Medicaid premiums and cost
           sharing (42 CFR 447.50–447.57); cost sharing is not modeled for any coverage.
         </p>
         {!hasCounty && (
@@ -376,6 +382,7 @@ function ShareButton({ shareUrl }: { shareUrl: string }) {
       document.body.removeChild(input);
     }
     setCopied(true);
+    track.shareClick();
     setTimeout(() => setCopied(false), 2000);
   };
   return (
@@ -436,8 +443,99 @@ function Assumptions({ result }: { result: SimulationResult }) {
           month), SNAP, WIC, SSI and TANF are figured month by month from each month&apos;s income. Taxes, tax credits
           and other benefits use the year&apos;s income.
         </li>
+        <li>
+          A pregnancy is counted for the whole year. After a birth, Medicaid&apos;s pregnancy coverage continues
+          through the state&apos;s postpartum period, and WIC serves postpartum mothers.
+        </li>
         <li>Benefits assume everyone eligible takes them up. Assets, expenses and local programs are mostly not modeled.</li>
       </ul>
+    </div>
+  );
+}
+
+const PLAN_NAMES = { silver: 'Silver (benchmark)', bronze: 'Bronze (lowest cost)' } as const;
+
+/** The benchmark silver and lowest-cost bronze plans side by side, with the one in the results picked. */
+function PlanCard({
+  before,
+  after,
+  selected,
+  stateHelp,
+  onPick,
+}: {
+  before?: PlanPrices;
+  after?: PlanPrices;
+  selected: 'silver' | 'bronze';
+  stateHelp: boolean;
+  onPick?: (plan: 'silver' | 'bronze') => void;
+}) {
+  const cell = (prices: PlanPrices | undefined, plan: 'silver' | 'bronze') => {
+    if (!prices) return <span className="text-gray-400">No one on the marketplace</span>;
+    const price = prices[plan];
+    if (!price) return <span className="text-gray-400">No price</span>;
+    return (
+      <span>
+        {formatCurrency(price.premium)}
+        <span className="text-gray-400"> → </span>
+        <span className="font-semibold text-gray-900">{formatCurrency(price.afterCredit)}</span>
+      </span>
+    );
+  };
+  const bronzeAvailable = Boolean(before?.bronze || after?.bronze);
+  return (
+    <div className="card p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <h3 className="text-base font-semibold text-gray-900">Marketplace plans</h3>
+        {onPick && bronzeAvailable && (
+          <div className="inline-flex rounded-lg border border-gray-200 p-0.5 text-sm" role="group" aria-label="Plan in these results">
+            {(['silver', 'bronze'] as const).map((plan) => (
+              <button
+                key={plan}
+                type="button"
+                aria-pressed={selected === plan}
+                onClick={() => selected !== plan && onPick(plan)}
+                className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
+                  selected === plan ? 'bg-[#319795] text-white' : 'text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                {plan === 'silver' ? 'Use silver' : 'Use bronze'}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 text-left text-gray-600">
+              <th className="py-2 pr-4 font-medium">Plan, for the year</th>
+              <th className="py-2 px-4 font-medium">Before</th>
+              <th className="py-2 pl-4 font-medium">After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(['silver', 'bronze'] as const).map((plan) => (
+              <tr key={plan} className="border-b border-gray-100">
+                <td className="py-2 pr-4 text-gray-700">
+                  {PLAN_NAMES[plan]}
+                  {selected === plan && <span className="ml-2 text-xs text-[#285E61]">in these results</span>}
+                </td>
+                <td className="py-2 px-4 text-gray-700">{cell(before, plan)}</td>
+                <td className="py-2 pl-4 text-gray-700">{cell(after, plan)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-3 space-y-1.5 text-xs text-gray-500">
+        <p>
+          Full premium → premium after the premium tax credit, for the household&apos;s months on the marketplace.
+          The credit is set by the benchmark silver plan whichever plan is picked, and can&apos;t exceed the
+          plan&apos;s premium. Bronze plans cost less each month but have higher deductibles and out-of-pocket costs,
+          which are not modeled.
+        </p>
+        {stateHelp && <p>State premium help, which the results include, lowers what the plan costs further.</p>}
+      </div>
     </div>
   );
 }
@@ -449,6 +547,7 @@ export default function ResultsView({
   shareUrl,
   onTryAnother,
   onReset,
+  onPickPlan,
 }: ResultsViewProps) {
   const [showCliffChart, setShowCliffChart] = useState(false);
 
@@ -495,13 +594,29 @@ export default function ResultsView({
         hasCounty={Boolean(household.county)}
       />
 
+      {(result.before.planPrices || result.after.planPrices) && (
+        <PlanCard
+          before={result.before.planPrices}
+          after={result.after.planPrices}
+          selected={household.marketplacePlan === 'bronze' ? 'bronze' : 'silver'}
+          stateHelp={
+            result.before.healthPremiums.statePremiumAssistance > 0 ||
+            result.after.healthPremiums.statePremiumAssistance > 0
+          }
+          onPick={onPickPlan}
+        />
+      )}
+
       <ChangeBreakdown metrics={inNet} />
 
       <DetailedBreakdown metrics={result.metrics} />
 
       <div className="flex justify-center">
         <button
-          onClick={() => setShowCliffChart(!showCliffChart)}
+          onClick={() => {
+            if (!showCliffChart) track.cliffChartOpened();
+            setShowCliffChart(!showCliffChart);
+          }}
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
         >
           {showCliffChart ? 'Hide' : 'Show'} benefit cliffs analysis

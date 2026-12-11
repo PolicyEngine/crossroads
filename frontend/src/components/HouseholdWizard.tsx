@@ -155,6 +155,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
   const initialFamily = initial?.esiFamilyPremium ?? initial?.spouseEsiFamilyPremium;
   const [familyPremium, setFamilyPremium] = useState<string>(initialFamily ? String(initialFamily) : '');
   const [childrenOnPlan, setChildrenOnPlan] = useState<boolean>(initial?.childrenOnPlan !== false);
+  const [pregnant, setPregnant] = useState<'you' | 'spouse' | undefined>(initial?.pregnant);
 
   const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(
     initial ? (initial.childAges.length > 0 ? 'yes' : null) : null,
@@ -290,6 +291,8 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
       hasESI,
       spouseHasESI: married ? spouseHasESI : false,
       ...coverageFields(hasESI, married && spouseHasESI),
+      ...(pregnant === 'you' || (pregnant === 'spouse' && married) ? { pregnant } : {}),
+      ...(initial?.marketplacePlan === 'bronze' ? { marketplacePlan: 'bronze' as const } : {}),
       childAges: numericChildAges,
       year,
     };
@@ -409,7 +412,9 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
 
         {step === 3 && (
           <form onSubmit={(e) => { e.preventDefault(); if (step3Valid) goNext(); }}>
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">How old are you?</h2>
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">
+              {married ? 'About you and your spouse' : 'About you'}
+            </h2>
             <p className="text-sm text-gray-500 mb-6" />
             <div className="flex flex-col gap-4">
               <div className="max-w-xs">
@@ -445,6 +450,30 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
                   />
                 </div>
               )}
+              <div className="max-w-md mt-2">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-gray-500 mb-1.5">
+                  {married ? 'Is either of you pregnant?' : 'Are you pregnant?'}
+                </div>
+                <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="pregnant" checked={!pregnant} onChange={() => setPregnant(undefined)} />
+                    No
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="pregnant" checked={pregnant === 'you'} onChange={() => setPregnant('you')} />
+                    {married ? 'Yes, I am' : 'Yes'}
+                  </label>
+                  {married && (
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="radio" name="pregnant" checked={pregnant === 'spouse'} onChange={() => setPregnant('spouse')} />
+                      Yes, my spouse is
+                    </label>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 mt-1.5">
+                  Medicaid covers pregnancy at higher incomes than other adults, and counts the baby in the household.
+                </p>
+              </div>
             </div>
             <div className="flex justify-between mt-8">
               <button type="button" onClick={goBack} className="btn btn-ghost">

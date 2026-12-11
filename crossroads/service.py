@@ -16,6 +16,7 @@ from .counties import is_county_in_state
 from .events import (
     ChildAgingOut,
     Divorce,
+    EndingPregnancy,
     ESILossType,
     IncomeChange,
     LosingEmployment,
@@ -34,7 +35,7 @@ from .household import Household, Person, county_code
 from .metadata import IN_NET_CATEGORIES, ROWS
 
 # Bump when the response shape changes, so cached responses aren't reused.
-RESPONSE_VERSION = 5
+RESPONSE_VERSION = 6
 
 MAX_CHILDREN = 10
 MAX_INCOME = 10_000_000
@@ -108,8 +109,17 @@ def create_household_from_request(data: dict) -> Household:
         if not 0 <= age <= 25:
             raise ValueError("Child ages must be between 0 and 25")
         members.append(Person(age=age, has_esi=family_esi))
-    return Household(state=state, members=members, year=year, county=county, zip_code=zip_code,
-                     children_on_plan=children_on_plan)
+    plan = str(data.get("marketplacePlan") or "silver")
+    if plan not in ("silver", "bronze"):
+        raise ValueError("marketplacePlan must be 'silver' or 'bronze'")
+    household = Household(state=state, members=members, year=year, county=county, zip_code=zip_code,
+                          children_on_plan=children_on_plan, marketplace_plan=plan)
+    pregnant = data.get("pregnant")
+    if pregnant:
+        if pregnant not in ("you", "spouse"):
+            raise ValueError("pregnant must be 'you' or 'spouse'")
+        household.members[_member_index(household, pregnant)].is_pregnant = True
+    return household
 
 
 def _years_text() -> str:
@@ -157,7 +167,16 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     against the household as it stands when the event happens."""
     params = params or {}
     if event_type == "having_baby":
-        return NewChild(count=int(params.get("numBabies", 1)))
+        # The birth parent: given, or whoever in the household is pregnant.
+        who = params.get("birthParent")
+        if who:
+            birth_parent = _member_index(household, str(who))
+        else:
+            birth_parent = next(
+                (i for i, m in enumerate(household.members) if m.is_pregnant and m in household.adults),
+                None,
+            )
+        return NewChild(count=int(params.get("numBabies", 1)), birth_parent=birth_parent)
     if event_type == "moving_states":
         new_state = str(params.get("newState", "TX")).upper()
         if new_state not in STATE_NAMES:
@@ -225,7 +244,14 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     if event_type == "retiring":
         return Retirement()
     if event_type == "pregnancy":
-        return Pregnancy()
+        return Pregnancy(member_index=_member_index(household, str(params.get("who", "you"))))
+    if event_type == "ending_pregnancy":
+        who = params.get("who")
+        if who:
+            index = _member_index(household, str(who))
+        else:
+            index = next((i for i, m in enumerate(household.members) if m.is_pregnant), 0)
+        return EndingPregnancy(member_index=index)
     if event_type == "unemployment":
         return Unemployment(unemployment_compensation=float(params.get("unemploymentBenefits", 15000)))
     if event_type == "medicare_transition":

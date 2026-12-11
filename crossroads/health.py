@@ -165,10 +165,11 @@ def affordable_offer(members, household_income: float, year: int) -> dict | None
 
 
 def health_premiums(premiums: float, ptc: float, state_assistance: float,
-                    employer: float = 0.0, cobra: float = 0.0) -> dict[str, float]:
+                    employer: float = 0.0, cobra: float = 0.0, chip: float = 0.0) -> dict[str, float]:
     """Marketplace premium, the credit and state help (capped at the premium
     left after the credit), the premium left to pay, employer plan and COBRA
-    premiums, and the total the household pays."""
+    premiums, CHIP premiums and enrollment fees, and the total the household
+    pays."""
     state_help = min(state_assistance, max(premiums - ptc, 0.0))
     marketplace = premiums - ptc - state_help
     return {
@@ -178,5 +179,24 @@ def health_premiums(premiums: float, ptc: float, state_assistance: float,
         "marketplaceNetPremiums": round(marketplace, 2),
         "employerPremiums": round(employer, 2),
         "cobraPremiums": round(cobra, 2),
-        "netPremiums": round(marketplace + employer + cobra, 2),
+        "chipPremiums": round(chip, 2),
+        "netPremiums": round(marketplace + employer + cobra + chip, 2),
     }
+
+
+def plan_prices(silver: float, bronze: float, credit: float, selected: str) -> dict | None:
+    """What the benchmark silver plan and the lowest-cost bronze plan cost
+    the household's marketplace enrollees over their months on the
+    marketplace, before and after the premium tax credit. The credit is set
+    by the silver benchmark whichever plan is picked, and can't exceed the
+    picked plan's premium (26 U.S.C. 36B(b)(2)). None when no one is on the
+    marketplace."""
+    if silver <= 0:
+        return None
+
+    def plan(premium: float) -> dict[str, float] | None:
+        if premium <= 0:
+            return None
+        return {"premium": round(premium, 2), "afterCredit": round(max(premium - credit, 0.0), 2)}
+
+    return {"selected": selected, "credit": round(credit, 2), "silver": plan(silver), "bronze": plan(bronze)}
