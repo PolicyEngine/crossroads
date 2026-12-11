@@ -12,14 +12,31 @@ export interface Household {
   age: number;
   hasESI: boolean;
   spouseHasESI: boolean;
+  /** Both spouses on one employer plan: whose job it comes through. */
+  sharedPlan?: 'you' | 'spouse';
+  /** Monthly employee share of the employer plan premium, if entered. */
+  esiPremium?: number;
+  spouseEsiPremium?: number;
+  /** Monthly employee share for family coverage on a plan the spouse isn't on. */
+  esiFamilyPremium?: number;
+  /** False when the children aren't on the employer plan (for instance, on CHIP instead). */
+  childrenOnPlan?: boolean;
+  spouseEsiFamilyPremium?: number;
+  /** Who in the household is pregnant now, if anyone. */
+  pregnant?: 'you' | 'spouse';
+  /** The marketplace plan picked: the benchmark silver plan (the default) or the lowest-cost bronze plan. */
+  marketplacePlan?: 'silver' | 'bronze';
   year: number;
 }
 
 export type LifeEventType =
   | 'having_baby'
+  | 'pregnancy'
+  | 'ending_pregnancy'
   | 'moving_states'
   | 'getting_married'
   | 'changing_income'
+  | 'new_job'
   | 'losing_employment'
   | 'divorce'
   | 'losing_esi';
@@ -53,24 +70,54 @@ export interface BenefitMetric {
 
 export type CoverageType =
   | 'employer'
+  | 'cobra'
   | 'medicaid'
   | 'chip'
   | 'basic_health_program'
   | 'marketplace'
   | 'medicare'
-  | 'other';
+  | 'medicaid_work_requirement'
+  | 'coverage_gap'
+  | 'none';
 
 export interface PersonCoverage {
   index: number;
   label: string; // "You", "Spouse", "Child 1", etc.
+  /** The coverage held the most months. */
   coverage: CoverageType;
+  /** When coverage changes during the year: months of each type, in order. */
+  months?: { coverage: CoverageType; months: number }[];
 }
 
 export interface HealthPremiums {
   marketplacePremiums: number;
   premiumTaxCredit: number;
   statePremiumAssistance: number;
+  /** Marketplace premiums less the credit and state help. */
+  marketplaceNetPremiums: number;
+  /** The employee's share of employer plan premiums, as entered. */
+  employerPremiums: number;
+  /** COBRA premiums for the months out of work, as entered. */
+  cobraPremiums: number;
+  /** CHIP premiums and enrollment fees, in the states that charge them. */
+  chipPremiums: number;
+  /** Everything the household pays: marketplace (after credits), employer, COBRA and CHIP. */
   netPremiums: number;
+}
+
+export interface PlanPrice {
+  /** A year's worth for the months on the marketplace. */
+  premium: number;
+  afterCredit: number;
+}
+
+/** What the benchmark silver and lowest-cost bronze plans cost the household's marketplace enrollees. */
+export interface PlanPrices {
+  selected: 'silver' | 'bronze';
+  /** The premium tax credit, set by the silver benchmark whichever plan is picked. */
+  credit: number;
+  silver: PlanPrice;
+  bronze: PlanPrice | null;
 }
 
 export interface ScenarioTotals {
@@ -81,6 +128,23 @@ export interface ScenarioTotals {
   totalBenefits: number;
   healthPremiums: HealthPremiums;
   coverage: PersonCoverage[];
+  /** An employer offer of family coverage that someone in the household doesn't take. */
+  employerOffer?: EmployerOffer;
+  /** The year ended under the poverty line, and the credit paid in advance was kept. */
+  belowPovertyLineCreditKept?: boolean;
+  /** Present when someone is on the marketplace. */
+  planPrices?: PlanPrices;
+}
+
+export interface EmployerOffer {
+  holder: number;
+  holderLabel: string;
+  familyPremium: number; // a year's worth
+  householdIncome: number;
+  threshold: number; // share of household income, e.g. 0.0996
+  affordable: boolean;
+  /** Months of the year the offer stands (12 unless coverage changes during the year). */
+  months: number;
 }
 
 export interface UnemploymentEstimate {
@@ -123,6 +187,16 @@ export const LIFE_EVENTS: LifeEvent[] = [
     description: 'Add a new child to your household',
   },
   {
+    type: 'pregnancy',
+    label: 'Becoming pregnant',
+    description: 'Medicaid’s higher income limits for pregnancy, and WIC',
+  },
+  {
+    type: 'ending_pregnancy',
+    label: 'No longer pregnant',
+    description: 'A pregnancy ends without a birth',
+  },
+  {
     type: 'getting_married',
     label: 'Getting married',
     description: 'Combine households with a spouse',
@@ -134,13 +208,18 @@ export const LIFE_EVENTS: LifeEvent[] = [
   },
   {
     type: 'moving_states',
-    label: 'Moving states',
-    description: 'Relocate to a different state',
+    label: 'Moving',
+    description: 'Move to a new county or state',
   },
   {
     type: 'changing_income',
     label: 'Changing income',
     description: 'A raise or a pay cut',
+  },
+  {
+    type: 'new_job',
+    label: 'Starting a new job',
+    description: 'New pay from a chosen month, with or without a health plan',
   },
   {
     type: 'losing_employment',

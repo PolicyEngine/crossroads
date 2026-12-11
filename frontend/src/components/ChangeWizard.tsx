@@ -3,7 +3,11 @@
 import { useState } from 'react';
 import { Household, LifeEventType, LIFE_EVENTS, US_STATES, SelectedEvent } from '@/types';
 import { getAvailableEvents, isMarried } from '@/lib/events';
+import { DEFAULT_YEAR, ESI_AFFORDABILITY } from '@/lib/states';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
+import { MONTH_NAMES } from '@/lib/format';
+import { track } from '@/lib/analytics';
+import { PremiumField } from './HouseholdWizard';
 import CountyPicker from './CountyPicker';
 
 interface ChangeWizardProps {
@@ -16,6 +20,47 @@ interface ChangeWizardProps {
 /** Claim month: the current month in the rules year, else December. */
 export const claimMonth = (year: number, today: Date = new Date()): number =>
   today.getFullYear() === year ? today.getMonth() + 1 : 12;
+
+/** Weeks out of work as whole months, as the model counts them. */
+export const monthsOut = (weeks: number): number => Math.min(12, Math.floor((weeks * 12) / 52 + 0.5));
+
+function coverageNote(hasEmployerPlan: boolean, weeks: number, cobra = false): string {
+  const months = monthsOut(weeks);
+  const span = `${months} month${months === 1 ? '' : 's'}`;
+  if (months === 0) {
+    return 'Less than half a month out of work: health coverage is modeled as unchanged.';
+  }
+  if (cobra) {
+    return `The employer plan continues through COBRA for about ${span}, at the premium entered, instead of the payroll share. COBRA can last up to 18 months.`;
+  }
+  const check =
+    'For those months the results use Medicaid or CHIP when that month’s income qualifies, and a marketplace plan otherwise.';
+  return hasEmployerPlan
+    ? `The employer plan through this job ends for about ${span}, for everyone on it, and returns with the job. ${check}`
+    : `Coverage is checked again for the ${span} out of work. ${check}`;
+}
+
+/** The month a change starts; January is the whole year. */
+function MonthField({ value, onChange, label, hint }: {
+  value: number;
+  onChange: (month: number) => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <div className="max-w-xs">
+      <FieldLabel>{label}</FieldLabel>
+      <select value={value} onChange={(e) => onChange(parseInt(e.target.value, 10))} className={inputClass()}>
+        {MONTH_NAMES.map((name, i) => (
+          <option key={name} value={i + 1}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <p className="mt-1.5 text-xs text-gray-500">{hint}</p>
+    </div>
+  );
+}
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -63,13 +108,22 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
   const married = isMarried(household);
 
-  // having_baby
+  // having_baby: who gives birth, when no one in the household is pregnant
+  // yet ('none' for an adoption or a birth outside the household).
   const [numBabies, setNumBabies] = useState(1);
+  const [birthParent, setBirthParent] = useState<'none' | 'you' | 'spouse'>('none');
+  // pregnancy
+  const [pregnancyWho, setPregnancyWho] = useState<'you' | 'spouse'>('you');
+  const pregnantName = household.pregnant === 'spouse' ? 'your spouse' : 'you';
 
   // getting_married
   const [spouseAge, setSpouseAge] = useState('30');
   const [spouseIncome, setSpouseIncome] = useState('');
   const [spouseHasESI, setSpouseHasESI] = useState(false);
+  const [joinSpousePlan, setJoinSpousePlan] = useState(true);
+  const [spouseEsiPremium, setSpouseEsiPremium] = useState('');
+  const [spouseFamilyPremium, setSpouseFamilyPremium] = useState('');
+  const [ownFamilyPremium, setOwnFamilyPremium] = useState('');
   const [spouseChildAges, setSpouseChildAges] = useState<Array<number | ''>>([]);
 
   // divorce
@@ -83,6 +137,25 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   // changing_income
   const [newIncome, setNewIncome] = useState(String(household.income));
   const [newSpouseIncome, setNewSpouseIncome] = useState(String(household.spouseIncome ?? 0));
+  const [incomeMonth, setIncomeMonth] = useState(1);
+
+  // new_job
+  const [newJobWho, setNewJobWho] = useState<'you' | 'spouse'>('you');
+  const [newJobPay, setNewJobPay] = useState('');
+  const [newJobMonth, setNewJobMonth] = useState(1);
+  const [newJobPlan, setNewJobPlan] = useState(false);
+  const [newJobPremium, setNewJobPremium] = useState('');
+  const [newJobSpouseJoins, setNewJobSpouseJoins] = useState(true);
+  const [newJobFamilyPremium, setNewJobFamilyPremium] = useState('');
+  // Plans through one's own job, now.
+  const youHold = household.hasESI && household.sharedPlan !== 'spouse';
+  const spouseHolds = married && household.spouseHasESI && household.sharedPlan !== 'you';
+  const newJobHolds = newJobWho === 'spouse' ? spouseHolds : youHold;
+  const otherHolds = married && (newJobWho === 'spouse' ? youHold : spouseHolds);
+  const newJobCurrentPay = newJobWho === 'spouse' ? household.spouseIncome ?? 0 : household.income;
+  // Family on the new job's plan or not: someone not on it is offered family coverage.
+  const kidsOffPlan = household.childAges.length > 0 && household.childrenOnPlan === false;
+  const newJobOffered = newJobPlan && ((married && !otherHolds && !newJobSpouseJoins) || kidsOffPlan);
 
   // losing_employment
   const defaultWho = household.income > 0 || !married ? 'you' : 'spouse';
@@ -93,24 +166,51 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   const [partTimePay, setPartTimePay] = useState('');
   const [weeksWorked, setWeeksWorked] = useState('');
   const [hoursPerWeek, setHoursPerWeek] = useState('40');
+  const [cobra, setCobra] = useState(false);
+  const [cobraPremium, setCobraPremium] = useState('');
   const jobPay = jobWho === 'spouse' ? household.spouseIncome ?? 0 : household.income;
-  const jobHasESI = jobWho === 'spouse' ? household.spouseHasESI : household.hasESI;
+  // A plan through the job: the person is covered and not on the other's plan.
+  const jobHasESI =
+    jobWho === 'spouse'
+      ? household.spouseHasESI && household.sharedPlan !== 'you'
+      : household.hasESI && household.sharedPlan !== 'spouse';
+  const useCobra = cobra && jobHasESI && monthsOut(weeksOut) > 0;
 
   // Each change type once: links key a change's settings by its type.
   const events = getAvailableEvents(household).filter((e) => !queued.some((q) => q.type === e.type));
+  // A move needs a new state, county or, in Los Angeles County, ZIP code.
+  const samePlace =
+    newCounty !== '' &&
+    newState === household.state &&
+    newCounty === (household.county ?? '') &&
+    (newCounty !== LA_COUNTY || newZip === (household.zipCode ?? ''));
 
   function resetEventFields() {
     setNumBabies(1);
+    setBirthParent('none');
+    setPregnancyWho('you');
     setSpouseAge('30');
     setSpouseIncome('');
     setSpouseHasESI(false);
+    setJoinSpousePlan(true);
+    setSpouseEsiPremium('');
+    setSpouseFamilyPremium('');
+    setOwnFamilyPremium('');
     setSpouseChildAges([]);
     setChildrenKeeping(household.childAges.length);
-    setNewState('');
+    setNewState(household.state);
     setNewCounty('');
     setNewZip('');
     setNewIncome(String(household.income));
     setNewSpouseIncome(String(household.spouseIncome ?? 0));
+    setIncomeMonth(1);
+    setNewJobWho('you');
+    setNewJobPay('');
+    setNewJobMonth(1);
+    setNewJobPlan(false);
+    setNewJobPremium('');
+    setNewJobSpouseJoins(true);
+    setNewJobFamilyPremium('');
     setJobWho(defaultWho);
     setWeeksOut(13);
     setPayVaried(false);
@@ -118,6 +218,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setPartTimePay('');
     setWeeksWorked('');
     setHoursPerWeek('40');
+    setCobra(false);
+    setCobraPremium('');
   }
 
   function startQuarters(pay: number) {
@@ -125,6 +227,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   }
 
   function pickEvent(t: LifeEventType) {
+    track.changeSelected(t);
     setEventType(t);
     setStep(2);
   }
@@ -132,14 +235,28 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   function buildParams(): Record<string, unknown> {
     switch (eventType) {
       case 'having_baby':
-        return { numBabies };
-      case 'getting_married':
-        return {
+        // With someone pregnant, the birth is theirs (the backend's default).
+        return !household.pregnant && birthParent !== 'none' ? { numBabies, birthParent } : { numBabies };
+      case 'pregnancy':
+        return married ? { who: pregnancyWho } : {};
+      case 'ending_pregnancy':
+        return {};
+      case 'getting_married': {
+        const params: Record<string, unknown> = {
           spouseAge: parseInt(spouseAge, 10) || 30,
           spouseIncome: parseInt(spouseIncome, 10) || 0,
           spouseHasESI,
-          spouseChildAges: spouseChildAges.map((a) => (a === '' ? 0 : a)),
         };
+        if (spouseHasESI && !household.hasESI) params.joinSpousePlan = joinSpousePlan;
+        const premium = parseInt(spouseEsiPremium, 10);
+        if (spouseHasESI && premium > 0) params.spouseEsiPremium = premium;
+        const family = parseInt(spouseFamilyPremium, 10);
+        if (spouseHasESI && !household.hasESI && !joinSpousePlan && family > 0) params.spouseFamilyPremium = family;
+        const own = parseInt(ownFamilyPremium, 10);
+        if (household.hasESI && !spouseHasESI && own > 0) params.familyPremium = own;
+        params.spouseChildAges = spouseChildAges.map((a) => (a === '' ? 0 : a));
+        return params;
+      }
       case 'divorce':
         return { childrenKeeping };
       case 'moving_states': {
@@ -152,6 +269,21 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
           newIncome: parseInt(newIncome, 10) || 0,
         };
         if (married) params.newSpouseIncome = parseInt(newSpouseIncome, 10) || 0;
+        if (incomeMonth > 1) params.startMonth = incomeMonth;
+        return params;
+      }
+      case 'new_job': {
+        const params: Record<string, unknown> = {
+          who: married ? newJobWho : 'you',
+          newIncome: parseInt(newJobPay, 10) || 0,
+          startMonth: newJobMonth,
+          hasESI: newJobPlan,
+        };
+        const premium = parseInt(newJobPremium, 10);
+        if (newJobPlan && premium > 0) params.esiPremium = premium;
+        if (newJobPlan && married && !otherHolds) params.spouseJoins = newJobSpouseJoins;
+        const family = parseInt(newJobFamilyPremium, 10);
+        if (newJobOffered && family > 0) params.familyPremium = family;
         return params;
       }
       case 'losing_employment': {
@@ -164,6 +296,10 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         if (partTimePay) params.partTimeWeeklyEarnings = parseInt(partTimePay, 10) || 0;
         if (weeksWorked) params.weeksWorked = parseInt(weeksWorked, 10);
         if (hoursPerWeek && hoursPerWeek !== '40') params.hoursPerWeek = parseInt(hoursPerWeek, 10) || 40;
+        if (useCobra) {
+          params.cobra = true;
+          params.cobraPremium = parseInt(cobraPremium, 10) || 0;
+        }
         return params;
       }
       case 'losing_esi':
@@ -182,8 +318,10 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
           married && (parseInt(newSpouseIncome, 10) || 0) !== (household.spouseIncome ?? 0);
         return changedSelf || changedSpouse;
       }
+      case 'new_job':
+        return newJobPay !== '' && parseInt(newJobPay, 10) >= 0;
       case 'moving_states':
-        return newState !== '' && newState !== household.state && newCounty !== '';
+        return newState !== '' && newCounty !== '' && !samePlace;
       case 'getting_married':
         return spouseAge !== '' && parseInt(spouseAge, 10) >= 18;
       case 'losing_employment': {
@@ -191,9 +329,12 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         if (payVaried && quarters.reduce((sum, q) => sum + (parseInt(q, 10) || 0), 0) <= 0) return false;
         const worked = weeksWorked === '' ? null : parseInt(weeksWorked, 10);
         if (worked !== null && (isNaN(worked) || worked < 0 || worked > 52)) return false;
+        if (useCobra && !(parseInt(cobraPremium, 10) > 0)) return false;
         return true;
       }
       case 'having_baby':
+      case 'pregnancy':
+      case 'ending_pregnancy':
       case 'divorce':
       case 'losing_esi':
         return true;
@@ -341,6 +482,60 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                   </select>
                 </div>
               )}
+              {eventType === 'having_baby' && household.pregnant && (
+                <p className="text-sm text-gray-600 max-w-md">
+                  The birth ends {household.pregnant === 'spouse' ? 'your spouse’s' : 'your'} pregnancy. Medicaid’s
+                  pregnancy coverage continues through the state’s postpartum period.
+                </p>
+              )}
+              {eventType === 'having_baby' && !household.pregnant && (
+                <div className="max-w-md">
+                  <FieldLabel>Who gives birth</FieldLabel>
+                  <select
+                    value={birthParent}
+                    onChange={(e) => setBirthParent(e.target.value as 'none' | 'you' | 'spouse')}
+                    className={inputClass()}
+                  >
+                    <option value="none">No one in the household (for instance, an adoption)</option>
+                    <option value="you">Me</option>
+                    {married && <option value="spouse">My spouse</option>}
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">
+                    After a birth, Medicaid’s pregnancy coverage continues through the state’s postpartum period, and
+                    WIC serves new mothers.
+                  </p>
+                </div>
+              )}
+
+              {eventType === 'pregnancy' && (
+                <div className="max-w-md">
+                  {married && (
+                    <div className="max-w-xs mb-3">
+                      <FieldLabel>Who is pregnant</FieldLabel>
+                      <select
+                        value={pregnancyWho}
+                        onChange={(e) => setPregnancyWho(e.target.value as 'you' | 'spouse')}
+                        autoFocus
+                        className={inputClass()}
+                      >
+                        <option value="you">Me</option>
+                        <option value="spouse">My spouse</option>
+                      </select>
+                    </div>
+                  )}
+                  <p className="text-sm text-gray-600">
+                    The pregnancy is counted for the whole year. Medicaid covers pregnancy at higher incomes than other
+                    adults and counts the baby in the household; WIC serves pregnant people.
+                  </p>
+                </div>
+              )}
+
+              {eventType === 'ending_pregnancy' && (
+                <p className="text-sm text-gray-600 max-w-md">
+                  The pregnancy ends without a birth, and Medicaid’s pregnancy coverage no longer applies to{' '}
+                  {pregnantName}. For a birth, pick Having a baby instead.
+                </p>
+              )}
 
               {eventType === 'getting_married' && (
                 <>
@@ -369,6 +564,69 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                     />
                     Spouse has employer health insurance
                   </label>
+                  {spouseHasESI && (
+                    <div className="ml-6 flex flex-col gap-4 max-w-md">
+                      {!household.hasESI && (
+                        <div>
+                          <FieldLabel>Will you join your spouse&apos;s plan?</FieldLabel>
+                          <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="join-plan"
+                                checked={joinSpousePlan}
+                                onChange={() => setJoinSpousePlan(true)}
+                              />
+                              {household.childAges.length > 0
+                                ? 'Yes, my children and I join it'
+                                : 'Yes, I join it'}
+                            </label>
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="join-plan"
+                                checked={!joinSpousePlan}
+                                onChange={() => setJoinSpousePlan(false)}
+                              />
+                              No, we keep our current coverage
+                            </label>
+                          </div>
+                          <p className="mt-1 text-xs text-gray-500">
+                            Marriage opens a special enrollment period on a spouse&apos;s employer plan. A baby
+                            joins the plan too.
+                          </p>
+                        </div>
+                      )}
+                      {!household.hasESI && !joinSpousePlan && (
+                        <PremiumField
+                          value={spouseFamilyPremium}
+                          onChange={setSpouseFamilyPremium}
+                          label="What family coverage would cost your spouse"
+                          hint={`The share of the premium for covering you too. At ${ESI_AFFORDABILITY[household.year] ?? ESI_AFFORDABILITY[DEFAULT_YEAR]}% of household income or less, the plan counts as affordable, and those not on it can’t get the premium tax credit. Optional: left blank, it isn’t tested.`}
+                        />
+                      )}
+                      <PremiumField
+                        value={spouseEsiPremium}
+                        onChange={setSpouseEsiPremium}
+                        label="What your spouse pays for it"
+                        hint={
+                          joinSpousePlan && !household.hasESI
+                            ? 'Your spouse’s share of the premium once you join, usually for family coverage. Optional: left blank, no employer premium is counted.'
+                            : 'Your spouse’s share of the premium, taken from pay. Optional: left blank, no employer premium is counted.'
+                        }
+                      />
+                    </div>
+                  )}
+                  {household.hasESI && !spouseHasESI && (
+                    <div className="ml-6 max-w-md">
+                      <PremiumField
+                        value={ownFamilyPremium}
+                        onChange={setOwnFamilyPremium}
+                        label="What family coverage on your plan would cost you"
+                        hint={`The share of the premium for covering your spouse too. At ${ESI_AFFORDABILITY[household.year] ?? ESI_AFFORDABILITY[DEFAULT_YEAR]}% of household income or less, the plan counts as affordable, and your spouse can’t get the premium tax credit. Optional: left blank, it isn’t tested.`}
+                      />
+                    </div>
+                  )}
                   <div>
                     <FieldLabel>Spouse&apos;s children (under 18)</FieldLabel>
                     <div className="flex flex-col gap-2 max-w-xs">
@@ -461,7 +719,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
               {eventType === 'moving_states' && (
                 <div className="max-w-sm">
-                  <FieldLabel>New state</FieldLabel>
+                  <FieldLabel>State</FieldLabel>
                   <select
                     aria-label="New state"
                     value={newState}
@@ -474,7 +732,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                     className={inputClass()}
                   >
                     <option value="" disabled>Select a state</option>
-                    {US_STATES.filter((s) => s.code !== household.state).map((s) => (
+                    {US_STATES.map((s) => (
                       <option key={s.code} value={s.code}>{s.name}</option>
                     ))}
                   </select>
@@ -490,6 +748,9 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       }}
                       onZipChange={setNewZip}
                     />
+                    {samePlace && (
+                      <p className="text-xs text-gray-500">This is where you live now. Pick a different county or state.</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -512,6 +773,93 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       </p>
                     </div>
                   )}
+                  <MonthField
+                    value={incomeMonth}
+                    onChange={setIncomeMonth}
+                    label="Starting in"
+                    hint="January means the whole year at the new income; otherwise the months before keep the current income."
+                  />
+                </>
+              )}
+
+              {eventType === 'new_job' && (
+                <>
+                  {married && (
+                    <div className="max-w-xs">
+                      <FieldLabel>Who starts the job?</FieldLabel>
+                      <select
+                        value={newJobWho}
+                        onChange={(e) => setNewJobWho(e.target.value as 'you' | 'spouse')}
+                        className={inputClass()}
+                      >
+                        <option value="you">You</option>
+                        <option value="spouse">Your spouse</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="max-w-xs">
+                    <FieldLabel>Pay at the new job, per year</FieldLabel>
+                    <MoneyInput value={newJobPay} onChange={setNewJobPay} autoFocus />
+                    <p className="mt-1.5 text-xs text-gray-500">
+                      {newJobCurrentPay > 0
+                        ? `Replaces current pay of $${newJobCurrentPay.toLocaleString()} a year.`
+                        : 'No current pay.'}
+                    </p>
+                  </div>
+                  <MonthField
+                    value={newJobMonth}
+                    onChange={setNewJobMonth}
+                    label="Starts in"
+                    hint="January means the whole year at the new job; otherwise the months before keep the current pay and coverage."
+                  />
+                  <div className="max-w-md">
+                    <FieldLabel>Health coverage through the new job</FieldLabel>
+                    <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="new-job-plan" checked={!newJobPlan} onChange={() => setNewJobPlan(false)} />
+                        No employer plan
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="new-job-plan" checked={newJobPlan} onChange={() => setNewJobPlan(true)} />
+                        {newJobWho === 'spouse' ? 'An employer plan, which your spouse takes' : 'An employer plan, which I take'}
+                      </label>
+                    </div>
+                    {newJobPlan && (
+                      <div className="mt-3 flex flex-col gap-4 max-w-xs">
+                        <PremiumField
+                          value={newJobPremium}
+                          onChange={setNewJobPremium}
+                          label={newJobWho === 'spouse' ? 'What your spouse pays for it' : 'What you pay for it'}
+                        />
+                        {married && !otherHolds && (
+                          <label className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
+                            <input
+                              type="checkbox"
+                              checked={newJobSpouseJoins}
+                              onChange={(e) => setNewJobSpouseJoins(e.target.checked)}
+                              className="checkbox"
+                            />
+                            {newJobWho === 'spouse' ? 'I join it' : 'My spouse joins it'}
+                          </label>
+                        )}
+                        {newJobOffered && (
+                          <PremiumField
+                            value={newJobFamilyPremium}
+                            onChange={setNewJobFamilyPremium}
+                            label="What family coverage would cost"
+                            hint={`The share of the premium for covering the family. At ${ESI_AFFORDABILITY[household.year] ?? ESI_AFFORDABILITY[DEFAULT_YEAR]}% of household income or less, the plan counts as affordable, and family members not on it can’t get the premium tax credit. Optional: left blank, it isn’t tested.`}
+                          />
+                        )}
+                      </div>
+                    )}
+                    <p className="mt-2 text-xs text-gray-500">
+                      {newJobPlan
+                        ? `From ${MONTH_NAMES[newJobMonth - 1]}, the plan covers ${newJobWho === 'spouse' ? 'your spouse' : 'you'}${household.childAges.length > 0 && household.childrenOnPlan !== false ? ' and the children' : ''}${married && !otherHolds && newJobSpouseJoins ? (newJobWho === 'spouse' ? ' and you' : ' and your spouse') : ''}.`
+                        : newJobHolds
+                          ? `The plan through the current job ends in ${MONTH_NAMES[newJobMonth - 1]}.`
+                          : 'Health coverage stays as it is.'}
+                    </p>
+                  </div>
                 </>
               )}
 
@@ -646,12 +994,35 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       </div>
                     </div>
                   </details>
-                  {jobHasESI && (
-                    <p className="text-xs text-gray-500">
-                      Employer health coverage is left as it is. To model it ending, add Losing health insurance
-                      as another change.
-                    </p>
+                  {jobHasESI && monthsOut(weeksOut) > 0 && (
+                    <div className="max-w-md">
+                      <FieldLabel>Health coverage while out of work</FieldLabel>
+                      <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="out-of-work-coverage" checked={!cobra} onChange={() => setCobra(false)} />
+                          A marketplace plan, or Medicaid or CHIP if eligible
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="out-of-work-coverage" checked={cobra} onChange={() => setCobra(true)} />
+                          Keep the employer plan through COBRA
+                        </label>
+                      </div>
+                      {cobra && (
+                        <div className="mt-3 max-w-xs">
+                          <PremiumField
+                            value={cobraPremium}
+                            onChange={setCobraPremium}
+                            label="COBRA premium"
+                            required
+                            hint="From the COBRA election notice, for everyone on the plan: up to the plan’s full cost plus 2%."
+                          />
+                        </div>
+                      )}
+                    </div>
                   )}
+                  <p className="text-xs text-gray-500">
+                    {coverageNote(jobHasESI, weeksOut, useCobra)}
+                  </p>
                 </>
               )}
 
@@ -691,10 +1062,13 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 function getStep2Heading(eventType: LifeEventType): string {
   switch (eventType) {
     case 'having_baby': return 'Tell us about the new arrival';
+    case 'pregnancy': return 'About the pregnancy';
+    case 'ending_pregnancy': return 'Confirm';
     case 'getting_married': return 'Tell us about your future spouse';
     case 'divorce': return 'A few details about the split';
     case 'moving_states': return 'Where are you moving?';
     case 'changing_income': return "What's the new income?";
+    case 'new_job': return 'About the new job';
     case 'losing_employment': return 'About the job loss';
     case 'losing_esi': return 'Confirm';
   }

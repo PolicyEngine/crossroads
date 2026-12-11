@@ -35,10 +35,27 @@ export const noPremiumCoverage = (state: string) =>
     ? `Medicaid, CHIP or ${BASIC_HEALTH_PROGRAM_NAMES[state]}`
     : 'Medicaid or CHIP';
 
+export const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
 export function coverageName(coverage: CoverageType, state: string): string {
   switch (coverage) {
     case 'employer':
       return 'Employer plan';
+    case 'cobra':
+      return 'COBRA';
     case 'medicaid':
       return 'Medicaid';
     case 'chip':
@@ -49,12 +66,11 @@ export function coverageName(coverage: CoverageType, state: string): string {
       return 'Marketplace plan';
     case 'medicare':
       return 'Medicare';
+    case 'coverage_gap':
+      return 'Coverage gap';
+    case 'medicaid_work_requirement':
+      return 'No coverage (Medicaid work requirement)';
     default:
-      return 'Not modeled';
+      return 'No coverage';
   }
-}
-
-export function citation(args: { url: string; version: string; year: number; accessed: Date }): string {
-  const date = args.accessed.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-  return `PolicyEngine, "Crossroads" (policyengine-us ${args.version}, ${args.year} rules), accessed ${date}, ${args.url}.`;
 }
