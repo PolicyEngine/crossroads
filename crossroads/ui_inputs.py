@@ -28,7 +28,6 @@ LAST_TWO_QUARTERS_WAGES = "last_two_quarters_wages"
 HIGHEST_CONSECUTIVE_TWO_QUARTER_WAGES = "highest_consecutive_two_quarter_wages"
 BASE_PERIOD_HOURS = "base_period_hours"
 GROSS_WEEKLY_EARNINGS = "gross_weekly_earnings"
-WEEKLY_HOURS_WORKED = "weekly_hours_worked"
 CLAIM_MONTH = "claim_month"
 CLAIM_DAY_OF_YEAR = "claim_day_of_year"
 CLAIM_DATE_YYYYMMDD = "claim_date_yyyymmdd"
@@ -39,13 +38,7 @@ _CORE = (BASE_PERIOD_WAGES, HIGH_QUARTER_WAGES, GROSS_WEEKLY_EARNINGS)
 # Most suffixes equal the field name; the exceptions are spelled out.
 STATE_FIELDS: Dict[str, Dict[str, str]] = {
     "AK": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
-    "AL": {
-        BASE_PERIOD_WAGES: BASE_PERIOD_WAGES,
-        HIGH_QUARTER_WAGES: HIGH_QUARTER_WAGES,
-        SECOND_HIGH_QUARTER_WAGES: SECOND_HIGH_QUARTER_WAGES,
-        QUARTERS_WITH_WAGES: QUARTERS_WITH_WAGES,
-        "weekly_earnings": GROSS_WEEKLY_EARNINGS,
-    },
+    "AL": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "AR": {f: f for f in (BASE_PERIOD_WAGES, GROSS_WEEKLY_EARNINGS, QUARTERS_WITH_WAGES)},
     "AZ": {**{f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
            "benefit_determination_day": CLAIM_DAY_OF_YEAR},
@@ -53,10 +46,13 @@ STATE_FIELDS: Dict[str, Dict[str, str]] = {
     "CO": {**{f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,
                                       HIGHEST_CONSECUTIVE_TWO_QUARTER_WAGES)},
            "claim_start_month": CLAIM_MONTH},
+    "CT": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "DC": {f: f for f in _CORE + (QUARTERS_WITH_WAGES, SECOND_HIGH_QUARTER_WAGES)},
+    "DE": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "FL": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
     "GA": {**{f: f for f in _CORE + (QUARTERS_WITH_WAGES, SECOND_HIGH_QUARTER_WAGES)},
            "claim_filing_month": CLAIM_MONTH},
+    "HI": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
     "IA": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "ID": {f: f for f in _CORE},
     "IL": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
@@ -73,6 +69,7 @@ STATE_FIELDS: Dict[str, Dict[str, str]] = {
            "benefit_account_effective_date": CLAIM_DATE_YYYYMMDD},
     "MO": {f: f for f in _CORE + (QUARTERS_WITH_WAGES, SECOND_HIGH_QUARTER_WAGES)},
     "MS": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
+    "MT": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "NC": {**{f: f for f in (BASE_PERIOD_WAGES, GROSS_WEEKLY_EARNINGS,
                              LAST_TWO_QUARTERS_WAGES, QUARTERS_WITH_WAGES)},
            "claim_month": CLAIM_MONTH},
@@ -80,11 +77,14 @@ STATE_FIELDS: Dict[str, Dict[str, str]] = {
                                   THIRD_HIGH_QUARTER_WAGES)},
     "NE": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "NH": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
+    # NJ and PA add weeks-worked inputs, set in state_inputs.
+    "NJ": {f: f for f in (BASE_PERIOD_WAGES, GROSS_WEEKLY_EARNINGS)},
     "NM": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
-    "NY": {f: f for f in _CORE + (QUARTERS_WITH_WAGES, SECOND_HIGH_QUARTER_WAGES,
-                                  WEEKLY_HOURS_WORKED)},
+    "NV": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
+    "NY": {f: f for f in _CORE + (QUARTERS_WITH_WAGES, SECOND_HIGH_QUARTER_WAGES)},
     "OH": {f: f for f in (BASE_PERIOD_WAGES, GROSS_WEEKLY_EARNINGS)},
     "OR": {f: f for f in _CORE + (BASE_PERIOD_HOURS,)},
+    "PA": {f: f for f in _CORE},
     "RI": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "SC": {f: f for f in _CORE},
     "SD": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
@@ -92,26 +92,37 @@ STATE_FIELDS: Dict[str, Dict[str, str]] = {
            "claim_start_month": CLAIM_MONTH},
     "TX": {**{f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
            "claim_start_month": CLAIM_MONTH},
-    "UT": {f: f for f in _CORE + (QUARTERS_WITH_WAGES, WEEKLY_HOURS_WORKED)},
+    "UT": {f: f for f in _CORE + (QUARTERS_WITH_WAGES,)},
     "VA": {**{f: f for f in _CORE + (QUARTERS_WITH_WAGES, SECOND_HIGH_QUARTER_WAGES)},
            "claim_effective_month": CLAIM_MONTH},
     "VT": {f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES,)},
     "WA": {**{f: f for f in _CORE + (SECOND_HIGH_QUARTER_WAGES, BASE_PERIOD_HOURS)},
            "claim_effective_day": CLAIM_DAY_OF_YEAR},
     "WI": {f: f for f in _CORE},
+    "WV": {f: f for f in (BASE_PERIOD_WAGES, GROSS_WEEKLY_EARNINGS, QUARTERS_WITH_WAGES)},
     "WY": {f: f for f in _CORE},
 }
 
-# States whose variables don't follow the "<st>_ui_" pattern.
-SPECIAL_STATES = ("NJ", "OK", "PA")
+# Oklahoma also needs taxable wages, so state_inputs builds its inputs.
+SPECIAL_STATES = ("OK",)
+
+# Read by states whose law fixes amounts for the whole benefit year (Wyoming
+# so far). Set for every claim; states that don't read it ignore it.
+BENEFIT_YEAR_START_DAY = "unemployment_insurance_benefit_year_start_day"
 
 # Inputs the calculator leaves at policyengine-us defaults, with the reason.
 # Requalification inputs default to a first claim (or one that has already
 # requalified), as modeled_state_unemployment_compensation documents.
 _REQUALIFICATION = "first claim: no prior benefit year (requalification not asked)"
+_NO_BONUS = "no bonuses in the weeks claimed"
 DEFAULTED_INPUTS: Dict[str, str] = {
     "ar_ui_is_succeeding_benefit_year_claim": _REQUALIFICATION,
     "ar_ui_wages_since_previous_claim": _REQUALIFICATION,
+    "ct_ui_construction_worker": "not a construction worker (not asked)",
+    "ct_ui_in_loco_parentis_claimant_id": (
+        "children are counted from the household's tax unit, so no one stands "
+        "in loco parentis"
+    ),
     "id_ui_forecasted_unemployment_rate": (
         "left at 0, which applies the shortest duration tier; the official "
         "forecast is not wired in yet"
@@ -129,6 +140,10 @@ DEFAULTED_INPUTS: Dict[str, str] = {
     "ne_ui_wages_since_previous_claim": _REQUALIFICATION,
     "or_ui_post_preceding_benefit_year_wages": _REQUALIFICATION,
     "or_ui_received_preceding_benefit_year_benefits": _REQUALIFICATION,
+    "pa_ui_full_time_weekly_wage": (
+        "left at 0, so the benefit table sets the rate; L&I uses the full-time "
+        "weekly wage only when a claimant appeals and asks for it"
+    ),
     "tx_ui_has_prior_benefit_year": _REQUALIFICATION,
     "tx_ui_wages_since_prior_benefit_year": _REQUALIFICATION,
     "vt_ui_prior_benefit_year_weekly_benefit_amount": _REQUALIFICATION,
@@ -137,27 +152,27 @@ DEFAULTED_INPUTS: Dict[str, str] = {
     "wa_ui_wages_since_prior_claim_separation": _REQUALIFICATION,
     "wi_ui_prior_weekly_benefit_amount": _REQUALIFICATION,
     "wi_ui_wages_since_prior_benefit_year_began": _REQUALIFICATION,
+    "wv_ui_accepted_part_time_bonus_paid": _NO_BONUS,
+    "wv_ui_accepted_part_time_wages": (
+        "part-time pay in the weeks claimed enters as gross weekly earnings, "
+        "without the exemption for an accepted part-time job"
+    ),
+    "wv_ui_not_separated_from_employment": "the claimant lost the job",
+    "wv_ui_weekly_bonus_paid": _NO_BONUS,
+    "wv_ui_weekly_bonus_payable": _NO_BONUS,
     "wy_ui_received_benefits_in_prior_benefit_year": _REQUALIFICATION,
     "wy_ui_wages_since_prior_benefit_year": _REQUALIFICATION,
-    # Set through the weeks axis, not as a fixed input.
-    "ut_ui_weeks_unemployed": "the weeks axis",
-    "nj_unemployment_insurance_weeks_claimed": "the weeks axis",
 }
 
 
 def benefit_variable(state: str) -> str:
     """Annual benefit variable for a state's UI program."""
-    return {"NJ": "nj_unemployment_insurance", "PA": "pa_uc"}.get(
-        state, f"{state.lower()}_ui"
-    )
+    return f"{state.lower()}_ui"
 
 
 def weeks_variable(state: str) -> str:
-    """Input the benefit reads for the number of weeks claimed."""
-    return {
-        "NJ": "nj_unemployment_insurance_weeks_claimed",
-        "UT": "ut_ui_weeks_unemployed",
-    }.get(state, "weeks_unemployed")
+    """Input every state's benefit reads for the number of weeks claimed."""
+    return "weeks_unemployed"
 
 
 @dataclass(frozen=True)
@@ -214,29 +229,40 @@ class WageHistory:
 class Claim:
     """The claim being estimated.
 
-    part_time_weekly_earnings / part_time_weekly_hours: earnings and hours in
-    each claimed week (constant over the spell; 0 for full unemployment).
+    part_time_weekly_earnings: earnings in each claimed week (constant over
+    the spell; 0 for full unemployment).
     claim_month: month (1-12) of the rules year the claim is filed.
+    children: the claimant's children under 19 in the household.
+    has_spouse / spouse_employed: whether the claimant has a spouse, and
+    whether that spouse works.
     """
 
     year: int
     claim_month: int = 1
     part_time_weekly_earnings: float = 0.0
-    part_time_weekly_hours: float = 0.0
-    dependents: int = 0
+    children: int = 0
+    has_spouse: bool = False
     spouse_employed: bool = False
 
     def __post_init__(self):
         if not 1 <= self.claim_month <= 12:
             raise ValueError("claim_month must be between 1 and 12")
-        if self.part_time_weekly_earnings < 0 or self.part_time_weekly_hours < 0:
-            raise ValueError("part-time earnings and hours can't be negative")
+        if self.part_time_weekly_earnings < 0:
+            raise ValueError("part-time earnings can't be negative")
+
+    def nj_dependents(self) -> int:
+        """New Jersey dependents (N.J.S.A. 43:21-3(c)(2)(B)): none if the
+        spouse works; otherwise the nonworking spouse and children under 19.
+        Older full-time students and disabled adult children also count
+        under the statute but aren't asked. The model caps the count at 3."""
+        if self.spouse_employed:
+            return 0
+        return self.children + int(self.has_spouse)
 
     def fields(self) -> Dict[str, float]:
         first = _dt.date(self.year, self.claim_month, 1)
         return {
             GROSS_WEEKLY_EARNINGS: self.part_time_weekly_earnings,
-            WEEKLY_HOURS_WORKED: self.part_time_weekly_hours,
             CLAIM_MONTH: self.claim_month,
             CLAIM_DAY_OF_YEAR: first.timetuple().tm_yday,
             CLAIM_DATE_YYYYMMDD: self.year * 10_000 + self.claim_month * 100 + 1,
@@ -253,26 +279,17 @@ def state_inputs(state: str, wages: WageHistory, claim: Claim,
     values = {**wages.summary(), **claim.fields()}
     s = state.lower()
     if state in STATE_FIELDS:
-        return {f"{s}_ui_{suffix}": values[field]
-                for suffix, field in STATE_FIELDS[state].items()}
-    if state == "NJ":
-        return {
-            "nj_unemployment_insurance_base_period_wages": values[BASE_PERIOD_WAGES],
-            "nj_unemployment_insurance_base_period_weeks": wages.weeks_worked,
-            "nj_unemployment_insurance_weekly_gross_wages": claim.part_time_weekly_earnings,
-            "nj_unemployment_insurance_working_less_than_full_time":
-                claim.part_time_weekly_earnings > 0,
-            "nj_unemployment_insurance_qualifying_dependents": claim.dependents,
-            "nj_unemployment_insurance_spouse_employed_when_claim_established":
-                claim.spouse_employed,
-        }
-    if state == "PA":
-        return {
-            "pa_uc_base_year_wages": values[BASE_PERIOD_WAGES],
-            "pa_uc_highest_quarter_wages": values[HIGH_QUARTER_WAGES],
-            "pa_uc_credit_weeks": wages.weeks_worked,
-            "pa_uc_gross_weekly_earnings": claim.part_time_weekly_earnings,
-        }
+        inputs = {f"{s}_ui_{suffix}": values[field]
+                  for suffix, field in STATE_FIELDS[state].items()}
+        if state == "NJ":
+            # Base weeks: weeks worked, assuming each paid at least 20 times
+            # the minimum wage ($310 in 2026).
+            inputs["nj_ui_base_weeks"] = wages.weeks_worked
+            inputs["nj_ui_dependent_count"] = claim.nj_dependents()
+        if state == "PA":
+            # Credit weeks: weeks worked, assuming each paid at least $116.
+            inputs["pa_ui_credit_weeks"] = wages.weeks_worked
+        return inputs
     if state == "OK":
         if ok_taxable_wage_base is None:
             raise ValueError("Oklahoma needs ok_taxable_wage_base")
@@ -280,9 +297,9 @@ def state_inputs(state: str, wages: WageHistory, claim: Claim,
         # period and to the high quarter (an approximation, since the base
         # period straddles two calendar years).
         return {
-            "ok_ui_base_period_total_wages": values[BASE_PERIOD_WAGES],
+            "ok_ui_base_period_wages": values[BASE_PERIOD_WAGES],
             "ok_ui_base_period_taxable_wages": min(values[BASE_PERIOD_WAGES], ok_taxable_wage_base),
-            "ok_ui_high_quarter_total_wages": values[HIGH_QUARTER_WAGES],
+            "ok_ui_high_quarter_wages": values[HIGH_QUARTER_WAGES],
             "ok_ui_high_quarter_taxable_wages": min(values[HIGH_QUARTER_WAGES], ok_taxable_wage_base),
             "ok_ui_gross_weekly_earnings": claim.part_time_weekly_earnings,
         }
@@ -299,6 +316,7 @@ def all_state_inputs(state: str, wages: WageHistory, claim: Claim,
     inputs = state_inputs(state, wages, claim, ok_taxable_wage_base)
     if state == "OH":
         inputs.update(ohio_extra(wages))
+    inputs[BENEFIT_YEAR_START_DAY] = claim.fields()[CLAIM_DAY_OF_YEAR]
     return inputs
 
 

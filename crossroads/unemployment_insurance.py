@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
-from .config import STATE_NAMES, UI_PENDING_STATES, UI_SUPPORTED_STATES, UI_YEARS, YEAR
+from .config import STATE_NAMES, UI_SUPPORTED_STATES, UI_YEARS, YEAR
 from .simulation import get_system, simulation
 from .ui_inputs import Claim, WageHistory, all_state_inputs, benefit_variable, weeks_variable
 
@@ -22,9 +22,6 @@ MAX_WEEKS = 52
 
 def unsupported_reason(state: str, year: int = YEAR) -> str | None:
     """Why a state's UI can't be estimated, or None if it can."""
-    name = STATE_NAMES.get(state, state)
-    if state in UI_PENDING_STATES:
-        return f"Unemployment insurance for {name} is not modeled yet"
     if state not in UI_SUPPORTED_STATES:
         return f"Unknown state: {state}"
     if year not in UI_YEARS:

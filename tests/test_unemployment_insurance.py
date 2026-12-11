@@ -9,7 +9,7 @@ import pytest
 policyengine_us = pytest.importorskip("policyengine_us")
 
 from crossroads import Household, Person, compare  # noqa: E402
-from crossroads.config import UI_PENDING_STATES, UI_SUPPORTED_STATES, YEAR  # noqa: E402
+from crossroads.config import ALL_STATES, UI_SUPPORTED_STATES, YEAR  # noqa: E402
 from crossroads.events import LosingEmployment  # noqa: E402
 from crossroads.simulation import get_system  # noqa: E402
 from crossroads.ui_inputs import (  # noqa: E402
@@ -26,10 +26,11 @@ from crossroads.unemployment_insurance import ok_taxable_wage_base  # noqa: E402
 def _state_input_variables(state):
     """Input variables (no formula) in a state's UI folder."""
     root = os.path.dirname(policyengine_us.__file__)
-    folder = "unemployment_compensation" if state == "PA" else "unemployment_insurance"
     names = []
-    for path in glob.glob(f"{root}/variables/gov/states/{state.lower()}/*/{folder}/**/*.py",
+    for path in glob.glob(f"{root}/variables/gov/states/{state.lower()}/*/unemployment_insurance/**/*.py",
                           recursive=True):
+        if os.path.basename(path).startswith("_"):
+            continue  # helper modules, such as Montana's _exact.py
         text = open(path).read()
         if not re.search(r"def formula|adds\s*=|subtracts\s*=", text):
             names.append(os.path.basename(path)[:-3])
@@ -46,6 +47,18 @@ def test_mapping_matches_model(state):
     unmapped = [v for v in _state_input_variables(state)
                 if v not in inputs and v not in DEFAULTED_INPUTS]
     assert not unmapped, f"{state} inputs neither mapped nor defaulted: {unmapped}"
+
+
+def test_every_state_is_supported():
+    assert UI_SUPPORTED_STATES == ALL_STATES
+
+
+def test_every_state_counts_in_modeled_ui():
+    # policyengine-us adds modeled state UI to income when none is reported;
+    # each state's program must be in that list for the before-and-after
+    # households to be consistent.
+    programs = get_system().parameters(f"{YEAR}-01-01").gov.states.household.modeled_state_unemployment_compensation
+    assert sorted(programs) == sorted(benefit_variable(s) for s in ALL_STATES)
 
 
 def _single(state, income, age=35):
@@ -73,8 +86,27 @@ def test_every_state_pays_a_steady_worker(state):
     assert ui["eligible"]
     assert 0 < ui["weeklyBenefit"] <= 1_000 + 1  # every state's base weekly cap is below this
     assert 0 < ui["replacementRate"] < 1
+    # Counted once: the reported benefit replaces policyengine-us's modeled
+    # UI, and the household had none before.
+    assert result.before["rows"]["total_unemployment_compensation"] == 0
     assert result.after["rows"]["total_unemployment_compensation"] == pytest.approx(
         ui["benefitForWeeksOut"])
+
+
+def test_new_jersey_dependency_allowance():
+    # $52,000 over 52 base weeks: 60% of $1,000 = $600 a week. A nonworking
+    # spouse and two children (three dependents) add 7% + 4% + 4%: $690. A
+    # working spouse removes the allowance (N.J.S.A. 43:21-3(c)(2)(B)).
+    def weekly(spouse_income):
+        household = Household(state="NJ", members=[
+            Person(age=40, employment_income=52_000, is_tax_unit_head=True),
+            Person(age=40, employment_income=spouse_income, is_tax_unit_spouse=True),
+            Person(age=8), Person(age=5),
+        ])
+        return compare(household, LosingEmployment(weeks_out_of_work=13)).unemployment[0]["weeklyBenefit"]
+
+    assert weekly(spouse_income=0) == 690
+    assert weekly(spouse_income=30_000) == 600
 
 
 def test_spouse_claims_in_their_own_name():
@@ -94,12 +126,6 @@ def test_part_time_pay_counts_as_earnings():
     event = LosingEmployment(weeks_out_of_work=10, part_time_weekly_earnings=200)
     result = compare(_single("CA", 52_000), event)
     assert result.after["rows"]["employment_income"] == pytest.approx(52_000 * 42 / 52 + 2_000)
-
-
-@pytest.mark.parametrize("state", UI_PENDING_STATES)
-def test_pending_states_are_refused(state):
-    with pytest.raises(ValueError, match="not modeled yet"):
-        compare(_single(state, 52_000), LosingEmployment())
 
 
 def test_years_before_2026_are_refused():

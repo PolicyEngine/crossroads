@@ -18,7 +18,7 @@ import modal
 
 # Exact pins: keep in sync with crossroads/config.py and pyproject.toml
 # (tests/test_config.py checks).
-POLICYENGINE_US_SHA = "3b0a0bb9d67c450f5ef3325524b7e6b57ae54949"
+POLICYENGINE_US_SHA = "8ac4be505a2f16a2251c02fe17667c2f928b25f7"
 POLICYENGINE_US_PIN = (
     "policyengine-us @ git+https://github.com/PolicyEngine/policyengine-us"
     f"@{POLICYENGINE_US_SHA}"

@@ -15,8 +15,8 @@ TAX_YEARS = (2025, 2026, 2027)
 # policyengine-us main at the merge of the state unemployment insurance batch
 # (PRs #12084-#12141). PyPI is behind it (2.201.4 on 2026-12-10); switch to
 # the PyPI release once a version at or above POLICYENGINE_US_VERSION is out.
-POLICYENGINE_US_SHA = "3b0a0bb9d67c450f5ef3325524b7e6b57ae54949"
-POLICYENGINE_US_VERSION = "2.212.0"
+POLICYENGINE_US_SHA = "8ac4be505a2f16a2251c02fe17667c2f928b25f7"
+POLICYENGINE_US_VERSION = "2.222.0"
 POLICYENGINE_US_PIN = (
     "policyengine-us @ git+https://github.com/PolicyEngine/policyengine-us"
     f"@{POLICYENGINE_US_SHA}"
@@ -41,13 +41,11 @@ STATE_NAMES = {
 
 ALL_STATES = tuple(sorted(STATE_NAMES))
 
-# States whose unemployment insurance rules are not in the pinned
-# policyengine-us yet (open PRs #12122-#12126, #12139, #12140).
-UI_PENDING_STATES = ("CT", "DE", "HI", "MT", "NV", "WV")
+# Every state and DC has unemployment insurance rules in the pinned model
+# (Montana, the last, in policyengine-us #12140).
+UI_SUPPORTED_STATES = ALL_STATES
 
-UI_SUPPORTED_STATES = tuple(s for s in ALL_STATES if s not in UI_PENDING_STATES)
-
-# Tax years with every supported state's UI rules in the pinned model. Before
-# 2026, 13 states' benefit formulas aren't parameterized and pay $0. For 2027
-# the model carries forward the latest published maximums.
+# Tax years with every state's UI rules in the pinned model. Before 2026, some
+# states' benefit formulas aren't parameterized and pay $0. For 2027 the model
+# carries forward the latest published amounts.
 UI_YEARS = (2026, 2027)

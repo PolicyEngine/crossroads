@@ -38,8 +38,7 @@ class LosingEmployment(LifeEvent):
         weeks_worked: Weeks with earnings in the base period (Ohio, New
             Jersey, Pennsylvania). Defaults to 13 per quarter with wages.
         hours_per_week: Usual weekly hours (Oregon, Washington).
-        part_time_weekly_earnings / part_time_weekly_hours: Pay and hours in
-            each week claimed.
+        part_time_weekly_earnings: Pay in each week claimed.
         claim_month: Month of the rules year the claim is filed.
     """
 
@@ -49,7 +48,6 @@ class LosingEmployment(LifeEvent):
     weeks_worked: Optional[int] = None
     hours_per_week: float = 40.0
     part_time_weekly_earnings: float = 0.0
-    part_time_weekly_hours: float = 0.0
     claim_month: int = 12
     # The UI estimate from the last apply(); compare() reports it.
     estimate: Optional[dict[str, Any]] = field(default=None, repr=False, compare=False)
@@ -72,21 +70,21 @@ class LosingEmployment(LifeEvent):
         return WageHistory.from_quarters(quarters, self.weeks_worked, self.hours_per_week)
 
     def claim(self, household: Household) -> Claim:
-        others_employed = any(
-            m.employment_income > 0
-            for i, m in enumerate(household.members)
+        spouses = [
+            m for i, m in enumerate(household.members)
             if i != self.member_index and (m.is_tax_unit_head or m.is_tax_unit_spouse)
-        )
-        dependents = sum(
-            1 for m in household.members if not (m.is_tax_unit_head or m.is_tax_unit_spouse)
+        ]
+        children = sum(
+            1 for m in household.members
+            if not (m.is_tax_unit_head or m.is_tax_unit_spouse) and m.age < 19
         )
         return Claim(
             year=household.year,
             claim_month=self.claim_month,
             part_time_weekly_earnings=self.part_time_weekly_earnings,
-            part_time_weekly_hours=self.part_time_weekly_hours,
-            dependents=dependents,
-            spouse_employed=others_employed,
+            children=children,
+            has_spouse=bool(spouses),
+            spouse_employed=any(m.employment_income > 0 for m in spouses),
         )
 
     def _estimate(self, household: Household) -> dict[str, Any]:

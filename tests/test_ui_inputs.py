@@ -65,30 +65,44 @@ def test_california_inputs():
         "ca_ui_base_period_wages": 40_000,
         "ca_ui_high_quarter_wages": 10_000,
         "ca_ui_gross_weekly_earnings": 100,
+        # January 1: the shared benefit-year start, read by Wyoming.
+        "unemployment_insurance_benefit_year_start_day": 1,
     }
 
 
-def test_alabama_weekly_earnings_name():
-    inputs = all_state_inputs("AL", WageHistory.steady(40_000), Claim(year=YEAR))
-    assert "al_ui_weekly_earnings" in inputs
-    assert "al_ui_gross_weekly_earnings" not in inputs
+def test_benefit_year_starts_on_the_claim_month():
+    inputs = all_state_inputs("WY", WageHistory.steady(40_000), Claim(year=2026, claim_month=3))
+    assert inputs["unemployment_insurance_benefit_year_start_day"] == 60  # March 1, 2026
 
 
 def test_new_jersey_inputs():
     inputs = all_state_inputs(
         "NJ", WageHistory.steady(40_000),
-        Claim(year=YEAR, dependents=2, spouse_employed=True, part_time_weekly_earnings=50),
+        Claim(year=YEAR, children=2, has_spouse=True, part_time_weekly_earnings=50),
     )
-    assert inputs["nj_unemployment_insurance_base_period_weeks"] == 52
-    assert inputs["nj_unemployment_insurance_qualifying_dependents"] == 2
-    assert inputs["nj_unemployment_insurance_spouse_employed_when_claim_established"] is True
-    assert inputs["nj_unemployment_insurance_working_less_than_full_time"] is True
+    assert inputs["nj_ui_base_period_wages"] == 40_000
+    assert inputs["nj_ui_base_weeks"] == 52
+    assert inputs["nj_ui_gross_weekly_earnings"] == 50
+    # A nonworking spouse and two children.
+    assert inputs["nj_ui_dependent_count"] == 3
+
+
+def test_new_jersey_working_spouse_removes_dependents():
+    claim = Claim(year=YEAR, children=2, has_spouse=True, spouse_employed=True)
+    inputs = all_state_inputs("NJ", WageHistory.steady(40_000), claim)
+    assert inputs["nj_ui_dependent_count"] == 0
+
+
+def test_pennsylvania_credit_weeks():
+    inputs = all_state_inputs("PA", WageHistory.steady(40_000, weeks_worked=30), Claim(year=YEAR))
+    assert inputs["pa_ui_credit_weeks"] == 30
+    assert inputs["pa_ui_high_quarter_wages"] == 10_000
 
 
 def test_oklahoma_taxable_wages_capped():
     inputs = all_state_inputs("OK", WageHistory.steady(80_000), Claim(year=YEAR),
                               ok_taxable_wage_base=25_000)
-    assert inputs["ok_ui_base_period_total_wages"] == 80_000
+    assert inputs["ok_ui_base_period_wages"] == 80_000
     assert inputs["ok_ui_base_period_taxable_wages"] == 25_000
     assert inputs["ok_ui_high_quarter_taxable_wages"] == 20_000
 
@@ -101,12 +115,12 @@ def test_oklahoma_needs_wage_base():
 def test_ohio_and_pennsylvania_weeks():
     w = WageHistory.from_quarters([5_000, 5_000, 5_000, 0])
     assert all_state_inputs("OH", w, Claim(year=YEAR))["oh_ui_qualifying_weeks"] == 39
-    assert all_state_inputs("PA", w, Claim(year=YEAR))["pa_uc_credit_weeks"] == 39
+    assert all_state_inputs("PA", w, Claim(year=YEAR))["pa_ui_credit_weeks"] == 39
 
 
 def test_variable_names():
-    assert benefit_variable("NJ") == "nj_unemployment_insurance"
-    assert benefit_variable("PA") == "pa_uc"
+    assert benefit_variable("NJ") == "nj_ui"
+    assert benefit_variable("PA") == "pa_ui"
     assert benefit_variable("TX") == "tx_ui"
-    assert weeks_variable("UT") == "ut_ui_weeks_unemployed"
+    assert weeks_variable("UT") == "weeks_unemployed"
     assert weeks_variable("CA") == "weeks_unemployed"

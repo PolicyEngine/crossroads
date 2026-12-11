@@ -24,6 +24,7 @@ from __future__ import annotations
 COVERAGE_VALUE_PROGRAMS = (
     "medicaid_cost",
     "msp_cost",
+    "part_d_lis",  # Medicare Part D Extra Help, valued at an average subsidy
     "chip",
     "basic_health_program",
     "or_healthier_oregon_cost",
