@@ -449,10 +449,17 @@ function PartialSummary({ partial }: { partial: Partial<Household> }) {
     items.push({ label: 'Income', value: `$${total.toLocaleString()}/yr` });
   }
   if (partial.hasESI !== undefined || partial.spouseHasESI !== undefined) {
-    const premium = (partial.hasESI ? partial.esiPremium ?? 0 : 0) + (partial.spouseHasESI ? partial.spouseEsiPremium ?? 0 : 0);
+    const premium = (partial.esiPremium ?? 0) + (partial.spouseEsiPremium ?? 0);
+    const covered = partial.hasESI || partial.spouseHasESI;
+    const through =
+      partial.sharedPlan === 'you'
+        ? ', one plan through your job'
+        : partial.sharedPlan === 'spouse'
+          ? ', one plan through your spouse’s job'
+          : '';
     items.push({
       label: 'Job coverage',
-      value: partial.hasESI || partial.spouseHasESI ? (premium > 0 ? `Yes, $${premium.toLocaleString()}/mo` : 'Yes') : 'No',
+      value: covered ? `Yes${through}${premium > 0 ? `, $${premium.toLocaleString()}/mo` : ''}` : 'No',
     });
   }
   if (partial.childAges && partial.childAges.length > 0) {
@@ -607,6 +614,10 @@ function describeScenarioChanges(
       out.push({ label: 'Out of work', text: `${who}, ${weeks} week${weeks === 1 ? '' : 's'}` });
       const partTime = params.partTimeWeeklyEarnings as number | undefined;
       if (partTime) out.push({ label: 'Part-time pay', text: `$${partTime.toLocaleString()}/week` });
+      const cobraPremium = params.cobraPremium as number | undefined;
+      if (params.cobra && cobraPremium) {
+        out.push({ label: 'Coverage', text: `COBRA, $${cobraPremium.toLocaleString()}/mo` });
+      }
       return out;
     }
     case 'losing_esi':

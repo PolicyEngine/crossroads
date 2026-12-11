@@ -39,6 +39,8 @@ export function coverageName(coverage: CoverageType, state: string): string {
   switch (coverage) {
     case 'employer':
       return 'Employer plan';
+    case 'cobra':
+      return 'COBRA';
     case 'medicaid':
       return 'Medicaid';
     case 'chip':
@@ -49,7 +51,11 @@ export function coverageName(coverage: CoverageType, state: string): string {
       return 'Marketplace plan';
     case 'medicare':
       return 'Medicare';
+    case 'coverage_gap':
+      return 'Coverage gap';
+    case 'medicaid_work_requirement':
+      return 'No coverage (Medicaid work requirement)';
     default:
-      return 'Not modeled';
+      return 'No coverage';
   }
 }

@@ -303,3 +303,22 @@ def test_not_joining_keeps_your_coverage():
 def test_joining_needs_a_spouse_plan():
     errors = Marriage(spouse_age=30, join_spouse_plan=True).validate(_md_single_marketplace())
     assert any("spouse to have one" in e for e in errors)
+
+
+def test_declining_an_affordable_spouse_plan_costs_the_credit():
+    household = Household(state="MD", county="BALTIMORE_COUNTY_MD",
+                          members=[Person(age=27, employment_income=30_000)])
+
+    def declined(family_premium):
+        return compare(household, Marriage(
+            spouse_age=30, spouse_employment_income=30_000, spouse_has_esi=True,
+            spouse_esi_premium=1_800, spouse_esi_family_premium=family_premium,
+        )).after
+
+    affordable, not_affordable = declined(4_800), declined(7_200)
+    assert affordable["employerOffer"]["affordable"]
+    assert not not_affordable["employerOffer"]["affordable"]
+    assert affordable["coverage"][0]["coverage"] == "marketplace"
+    # Barred from the credit, the head loses Maryland's young-adult help too.
+    assert affordable["healthPremiums"]["statePremiumAssistance"] == 0
+    assert not_affordable["healthPremiums"]["statePremiumAssistance"] > 0

@@ -55,6 +55,11 @@ class LosingEmployment(LifeEvent):
     hours_per_week: float = 40.0
     part_time_weekly_earnings: float = 0.0
     claim_month: int = 12
+    # Keep a plan through the lost job by COBRA for the months out of work,
+    # paying cobra_premium (a year's worth) instead of moving to the
+    # marketplace or Medicaid.
+    cobra: bool = False
+    cobra_premium: float = 0.0
     # The UI estimate from the last apply(); compare() reports it.
     estimate: Optional[dict[str, Any]] = field(default=None, repr=False, compare=False)
     _cache: dict = field(default_factory=dict, repr=False, compare=False)
@@ -166,7 +171,19 @@ class LosingEmployment(LifeEvent):
         member = result.members[self.member_index]
         member.employment_income = self.part_time_weekly_earnings * MAX_WEEKS
         member.unemployment_compensation = annual_ui
-        if member.holds_esi:
+        if not member.holds_esi:
+            return result
+        if self.cobra:
+            member.on_cobra = True
+            member.cobra_premium = self.cobra_premium
+            # Dependents stay on the plan, unless another adult's own plan
+            # can take them.
+            others = [m for m in result.members if m is not member and m.holds_esi]
+            if not others:
+                for m in result.members:
+                    if m.has_esi:
+                        m.on_cobra = True
+        else:
             member.has_esi = False
             drop_dependents_without_a_plan(result)
         return result
@@ -183,6 +200,10 @@ class LosingEmployment(LifeEvent):
             errors.append("Member has no employment income to lose")
         if not 1 <= self.weeks_out_of_work <= MAX_WEEKS:
             errors.append("Weeks out of work must be between 1 and 52")
+        if self.cobra and not member.holds_esi:
+            errors.append("COBRA needs an employer plan through this job")
+        if self.cobra and self.cobra_premium <= 0:
+            errors.append("Enter the COBRA premium")
         if self.quarterly_wages is not None and sum(self.quarterly_wages) > MAX_ANNUAL_WAGES:
             errors.append("Quarterly wages must total at most 2,000,000")
         try:

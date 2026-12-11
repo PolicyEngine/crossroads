@@ -33,7 +33,7 @@ from .household import Household, Person, county_code
 from .metadata import IN_NET_CATEGORIES, ROWS
 
 # Bump when the response shape changes, so cached responses aren't reused.
-RESPONSE_VERSION = 4
+RESPONSE_VERSION = 5
 
 MAX_CHILDREN = 10
 MAX_INCOME = 10_000_000
@@ -52,6 +52,11 @@ def _number(data: dict, key: str, default: float, low: float, high: float) -> fl
 def _annual_premium(data: dict, key: str) -> float:
     """A monthly employer plan premium from the request, as a year's worth."""
     return 12 * _number(data, key, 0, 0, MAX_MONTHLY_PREMIUM)
+
+
+def _optional_annual_premium(data: dict, key: str) -> float | None:
+    """A monthly premium that may be left out, as a year's worth."""
+    return None if data.get(key) in (None, "") else _annual_premium(data, key)
 
 
 def create_household_from_request(data: dict) -> Household:
@@ -79,6 +84,17 @@ def create_household_from_request(data: dict) -> Household:
             has_esi=bool(data.get("spouseHasESI", False)),
             esi_premium=_annual_premium(data, "spouseEsiPremium"),
         ))
+    # Both covered by one plan: whose job it comes through.
+    shared = data.get("sharedPlan")
+    if shared is not None:
+        spouse = members[1] if len(members) > 1 else None
+        if shared not in ("you", "spouse") or not (spouse and head.has_esi and spouse.has_esi):
+            raise ValueError("sharedPlan needs both spouses on an employer plan, through 'you' or 'spouse'")
+        dependent = spouse if shared == "you" else head
+        dependent.esi_holder = False
+    for member, key in zip(members, ("esiFamilyPremium", "spouseEsiFamilyPremium")):
+        if member.holds_esi:
+            member.esi_family_premium = _optional_annual_premium(data, key)
     child_ages = list(data.get("childAges") or [])
     if len(child_ages) > MAX_CHILDREN:
         raise ValueError(f"At most {MAX_CHILDREN} children")
@@ -149,6 +165,9 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             spouse_has_esi=spouse_esi,
             spouse_esi_premium=_annual_premium(params, "spouseEsiPremium") if spouse_esi else 0.0,
             join_spouse_plan=spouse_esi and bool(params.get("joinSpousePlan", False)),
+            spouse_esi_family_premium=(
+                _optional_annual_premium(params, "spouseFamilyPremium") if spouse_esi else None
+            ),
         )
     if event_type == "changing_income":
         return IncomeChange(
@@ -168,6 +187,8 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             # model reads hours worked in a claimed week any more.
             part_time_weekly_earnings=float(params.get("partTimeWeeklyEarnings", 0)),
             claim_month=int(params.get("claimMonth", 12)),
+            cobra=bool(params.get("cobra", False)),
+            cobra_premium=_annual_premium(params, "cobraPremium"),
         )
     if event_type == "losing_esi":
         has_spouse = any(m.is_tax_unit_spouse for m in household.members)

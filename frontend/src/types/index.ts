@@ -12,9 +12,14 @@ export interface Household {
   age: number;
   hasESI: boolean;
   spouseHasESI: boolean;
+  /** Both spouses on one employer plan: whose job it comes through. */
+  sharedPlan?: 'you' | 'spouse';
   /** Monthly employee share of the employer plan premium, if entered. */
   esiPremium?: number;
   spouseEsiPremium?: number;
+  /** Monthly employee share for family coverage on a plan the spouse isn't on. */
+  esiFamilyPremium?: number;
+  spouseEsiFamilyPremium?: number;
   year: number;
 }
 
@@ -56,12 +61,15 @@ export interface BenefitMetric {
 
 export type CoverageType =
   | 'employer'
+  | 'cobra'
   | 'medicaid'
   | 'chip'
   | 'basic_health_program'
   | 'marketplace'
   | 'medicare'
-  | 'other';
+  | 'medicaid_work_requirement'
+  | 'coverage_gap'
+  | 'none';
 
 export interface PersonCoverage {
   index: number;
@@ -80,6 +88,8 @@ export interface HealthPremiums {
   marketplaceNetPremiums: number;
   /** The employee's share of employer plan premiums, as entered. */
   employerPremiums: number;
+  /** COBRA premiums for the months out of work, as entered. */
+  cobraPremiums: number;
   /** Everything the household pays: marketplace (after credits) plus employer. */
   netPremiums: number;
 }
@@ -92,6 +102,19 @@ export interface ScenarioTotals {
   totalBenefits: number;
   healthPremiums: HealthPremiums;
   coverage: PersonCoverage[];
+  /** An employer offer of family coverage that someone in the household doesn't take. */
+  employerOffer?: EmployerOffer;
+  /** The year ended under the poverty line, and the credit paid in advance was kept. */
+  belowPovertyLineCreditKept?: boolean;
+}
+
+export interface EmployerOffer {
+  holder: number;
+  holderLabel: string;
+  familyPremium: number; // a year's worth
+  householdIncome: number;
+  threshold: number; // share of household income, e.g. 0.0996
+  affordable: boolean;
 }
 
 export interface UnemploymentEstimate {

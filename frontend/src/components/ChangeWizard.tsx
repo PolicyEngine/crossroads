@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Household, LifeEventType, LIFE_EVENTS, US_STATES, SelectedEvent } from '@/types';
 import { getAvailableEvents, isMarried } from '@/lib/events';
+import { DEFAULT_YEAR, ESI_AFFORDABILITY } from '@/lib/states';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
 import { PremiumField } from './HouseholdWizard';
 import CountyPicker from './CountyPicker';
@@ -21,11 +22,14 @@ export const claimMonth = (year: number, today: Date = new Date()): number =>
 /** Weeks out of work as whole months, as the model counts them. */
 export const monthsOut = (weeks: number): number => Math.min(12, Math.floor((weeks * 12) / 52 + 0.5));
 
-function coverageNote(hasEmployerPlan: boolean, weeks: number): string {
+function coverageNote(hasEmployerPlan: boolean, weeks: number, cobra = false): string {
   const months = monthsOut(weeks);
   const span = `${months} month${months === 1 ? '' : 's'}`;
   if (months === 0) {
     return 'Less than half a month out of work: health coverage is modeled as unchanged.';
+  }
+  if (cobra) {
+    return `The employer plan continues through COBRA for about ${span}, at the premium entered, instead of the payroll share. COBRA can last up to 18 months.`;
   }
   const check =
     'For those months the results use Medicaid or CHIP when that month’s income qualifies, and a marketplace plan otherwise.';
@@ -89,6 +93,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   const [spouseHasESI, setSpouseHasESI] = useState(false);
   const [joinSpousePlan, setJoinSpousePlan] = useState(true);
   const [spouseEsiPremium, setSpouseEsiPremium] = useState('');
+  const [spouseFamilyPremium, setSpouseFamilyPremium] = useState('');
   const [spouseChildAges, setSpouseChildAges] = useState<Array<number | ''>>([]);
 
   // divorce
@@ -112,8 +117,15 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   const [partTimePay, setPartTimePay] = useState('');
   const [weeksWorked, setWeeksWorked] = useState('');
   const [hoursPerWeek, setHoursPerWeek] = useState('40');
+  const [cobra, setCobra] = useState(false);
+  const [cobraPremium, setCobraPremium] = useState('');
   const jobPay = jobWho === 'spouse' ? household.spouseIncome ?? 0 : household.income;
-  const jobHasESI = jobWho === 'spouse' ? household.spouseHasESI : household.hasESI;
+  // A plan through the job: the person is covered and not on the other's plan.
+  const jobHasESI =
+    jobWho === 'spouse'
+      ? household.spouseHasESI && household.sharedPlan !== 'you'
+      : household.hasESI && household.sharedPlan !== 'spouse';
+  const useCobra = cobra && jobHasESI && monthsOut(weeksOut) > 0;
 
   // Each change type once: links key a change's settings by its type.
   const events = getAvailableEvents(household).filter((e) => !queued.some((q) => q.type === e.type));
@@ -131,6 +143,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setSpouseHasESI(false);
     setJoinSpousePlan(true);
     setSpouseEsiPremium('');
+    setSpouseFamilyPremium('');
     setSpouseChildAges([]);
     setChildrenKeeping(household.childAges.length);
     setNewState(household.state);
@@ -145,6 +158,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setPartTimePay('');
     setWeeksWorked('');
     setHoursPerWeek('40');
+    setCobra(false);
+    setCobraPremium('');
   }
 
   function startQuarters(pay: number) {
@@ -169,6 +184,8 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         if (spouseHasESI && !household.hasESI) params.joinSpousePlan = joinSpousePlan;
         const premium = parseInt(spouseEsiPremium, 10);
         if (spouseHasESI && premium > 0) params.spouseEsiPremium = premium;
+        const family = parseInt(spouseFamilyPremium, 10);
+        if (spouseHasESI && !household.hasESI && !joinSpousePlan && family > 0) params.spouseFamilyPremium = family;
         params.spouseChildAges = spouseChildAges.map((a) => (a === '' ? 0 : a));
         return params;
       }
@@ -196,6 +213,10 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         if (partTimePay) params.partTimeWeeklyEarnings = parseInt(partTimePay, 10) || 0;
         if (weeksWorked) params.weeksWorked = parseInt(weeksWorked, 10);
         if (hoursPerWeek && hoursPerWeek !== '40') params.hoursPerWeek = parseInt(hoursPerWeek, 10) || 40;
+        if (useCobra) {
+          params.cobra = true;
+          params.cobraPremium = parseInt(cobraPremium, 10) || 0;
+        }
         return params;
       }
       case 'losing_esi':
@@ -223,6 +244,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         if (payVaried && quarters.reduce((sum, q) => sum + (parseInt(q, 10) || 0), 0) <= 0) return false;
         const worked = weeksWorked === '' ? null : parseInt(weeksWorked, 10);
         if (worked !== null && (isNaN(worked) || worked < 0 || worked > 52)) return false;
+        if (useCobra && !(parseInt(cobraPremium, 10) > 0)) return false;
         return true;
       }
       case 'having_baby':
@@ -433,6 +455,14 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                             joins the plan too.
                           </p>
                         </div>
+                      )}
+                      {!household.hasESI && !joinSpousePlan && (
+                        <PremiumField
+                          value={spouseFamilyPremium}
+                          onChange={setSpouseFamilyPremium}
+                          label="What family coverage would cost your spouse"
+                          hint={`The share of the premium for covering you too. At ${ESI_AFFORDABILITY[household.year] ?? ESI_AFFORDABILITY[DEFAULT_YEAR]}% of household income or less, the plan counts as affordable, and those not on it can’t get the premium tax credit. Optional: left blank, it isn’t tested.`}
+                        />
                       )}
                       <PremiumField
                         value={spouseEsiPremium}
@@ -726,8 +756,34 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                       </div>
                     </div>
                   </details>
+                  {jobHasESI && monthsOut(weeksOut) > 0 && (
+                    <div className="max-w-md">
+                      <FieldLabel>Health coverage while out of work</FieldLabel>
+                      <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="out-of-work-coverage" checked={!cobra} onChange={() => setCobra(false)} />
+                          A marketplace plan, or Medicaid or CHIP if eligible
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="out-of-work-coverage" checked={cobra} onChange={() => setCobra(true)} />
+                          Keep the employer plan through COBRA
+                        </label>
+                      </div>
+                      {cobra && (
+                        <div className="mt-3 max-w-xs">
+                          <PremiumField
+                            value={cobraPremium}
+                            onChange={setCobraPremium}
+                            label="COBRA premium"
+                            required
+                            hint="From the COBRA election notice, for everyone on the plan: up to the plan’s full cost plus 2%."
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <p className="text-xs text-gray-500">
-                    {coverageNote(jobHasESI, weeksOut)}
+                    {coverageNote(jobHasESI, weeksOut, useCobra)}
                   </p>
                 </>
               )}

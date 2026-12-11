@@ -28,6 +28,10 @@ class Marriage(LifeEvent):
     spouse_esi_premium: float = 0.0
     # Everyone without their own employer plan joins the spouse's plan.
     join_spouse_plan: bool = False
+    # The spouse's share of the premium for family coverage, a year's worth,
+    # when known: an offer the household doesn't take is tested for
+    # affordability (health.affordable_offer).
+    spouse_esi_family_premium: float | None = None
 
     @property
     def name(self) -> str:
@@ -48,6 +52,7 @@ class Marriage(LifeEvent):
             is_tax_unit_spouse=True,
             has_esi=self.spouse_has_esi,
             esi_premium=self.spouse_esi_premium if self.spouse_has_esi else 0.0,
+            esi_family_premium=self.spouse_esi_family_premium if self.spouse_has_esi else None,
         )
         joining = self.join_spouse_plan and self.spouse_has_esi
         if joining:
@@ -72,7 +77,7 @@ class Marriage(LifeEvent):
             errors.append("Spouse must be 18 or older")
         if self.spouse_employment_income < 0:
             errors.append("Spouse employment income cannot be negative")
-        if self.spouse_esi_premium < 0:
+        if self.spouse_esi_premium < 0 or (self.spouse_esi_family_premium or 0) < 0:
             errors.append("Employer plan premium cannot be negative")
         if self.join_spouse_plan and not self.spouse_has_esi:
             errors.append("Joining the spouse's employer plan needs the spouse to have one")

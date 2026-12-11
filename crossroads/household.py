@@ -31,6 +31,14 @@ class Person:
     # The employee's share of the plan's premiums, a year's worth, paid
     # through payroll before tax; counted for the policyholder only.
     esi_premium: float = 0.0
+    # The employee's share of the premium for family coverage on that plan,
+    # a year's worth, when known: the test of whether its offer to family
+    # members not on it is affordable (health.affordable_offer).
+    esi_family_premium: float | None = None
+    # On the plan through COBRA continuation after a job loss: same plan,
+    # cobra_premium paid (a year's worth, after tax) instead of esi_premium.
+    on_cobra: bool = False
+    cobra_premium: float = 0.0
 
     @property
     def holds_esi(self) -> bool:
@@ -43,8 +51,13 @@ class Person:
 
     @property
     def employer_premium(self) -> float:
-        """Employer plan premiums this person pays over a year."""
-        return self.esi_premium if self.holds_esi else 0.0
+        """Employer plan premiums this person pays over a year, through payroll."""
+        return self.esi_premium if self.holds_esi and not self.on_cobra else 0.0
+
+    @property
+    def cobra_paid(self) -> float:
+        """COBRA premiums this person pays over a year."""
+        return self.cobra_premium if self.holds_esi and self.on_cobra else 0.0
 
     def to_situation_dict(self, year: int) -> dict[str, Any]:
         """Convert to PolicyEngine situation format."""

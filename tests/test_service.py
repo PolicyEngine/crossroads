@@ -102,3 +102,21 @@ def test_marriage_reads_the_join_choice():
     assert not old.join_spouse_plan
     no_plan = service.create_event_from_request("getting_married", {"joinSpousePlan": True}, household)
     assert not no_plan.join_spouse_plan and no_plan.spouse_esi_premium == 0
+
+
+def test_shared_plan_says_whose_job_it_comes_through():
+    data = {"state": "MD", "filingStatus": "married_jointly", "income": 60_000, "spouseIncome": 50_000,
+            "hasESI": True, "spouseHasESI": True, "sharedPlan": "spouse", "spouseEsiFamilyPremium": 500}
+    head, spouse = service.create_household_from_request(data).members
+    assert not head.holds_esi and spouse.holds_esi
+    # The family premium goes with a plan through one's own job only.
+    assert head.esi_family_premium is None and spouse.esi_family_premium == 6_000
+    with pytest.raises(ValueError, match="sharedPlan"):
+        service.create_household_from_request({**data, "spouseHasESI": False})
+
+
+def test_job_loss_reads_cobra():
+    household = service.create_household_from_request({"state": "MD", "income": 60_000, "hasESI": True})
+    event = service.create_event_from_request(
+        "losing_employment", {"weeksOut": 26, "cobra": True, "cobraPremium": 800}, household)
+    assert event.cobra and event.cobra_premium == 9_600

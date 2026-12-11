@@ -69,6 +69,24 @@ describe('deep links', () => {
     expect(readScenario('?state=CA&income=1&esi_premium=150')?.household.esiPremium).toBeUndefined();
   });
 
+  it('carries whose job a shared plan comes through, the family premium and COBRA', () => {
+    const shared: Household = { ...LA_HOUSEHOLD, spouseHasESI: true, sharedPlan: 'spouse', spouseEsiPremium: 500 };
+    const query = scenarioQuery(shared, []);
+    expect(query).toContain('&esi=both&esi_plan=spouse&spouse_esi_premium=500');
+    expect(readScenario(query)).toEqual({ household: shared, events: [] });
+    const offered: Household = { ...LA_HOUSEHOLD, esiPremium: 200, esiFamilyPremium: 450 };
+    const events = [
+      { type: 'losing_employment' as const, params: { who: 'you', weeksOut: 26, cobra: true, cobraPremium: 1400 } },
+      {
+        type: 'getting_married' as const,
+        params: { spouseAge: 30, spouseIncome: 0, spouseHasESI: true, joinSpousePlan: false, spouseFamilyPremium: 700, spouseChildAges: [] },
+      },
+    ];
+    expect(readScenario(scenarioQuery(offered, events))).toEqual({ household: offered, events });
+    // esi_plan needs both spouses covered.
+    expect(readScenario('?state=CA&filing=married_jointly&esi=you&esi_plan=spouse')?.household.sharedPlan).toBeUndefined();
+  });
+
   it('reads a hand-written link, with defaults for what it leaves out', () => {
     const scenario = readScenario('?state=tx&county=harris_county_tx&income=40000&change=losing_employment&losing_employment.weeksOut=39&losing_employment.bogus=1');
     expect(scenario?.household).toMatchObject({
@@ -149,6 +167,9 @@ describe('formatting', () => {
   it('names coverage, including Basic Health Programs', () => {
     expect(coverageName('employer', 'CA')).toBe('Employer plan');
     expect(coverageName('basic_health_program', 'NY')).toBe('Essential Plan');
+    expect(coverageName('coverage_gap', 'TX')).toBe('Coverage gap');
+    expect(coverageName('cobra', 'TX')).toBe('COBRA');
+    expect(coverageName('none', 'TX')).toBe('No coverage');
     expect(noPremiumCoverage('MN')).toBe('Medicaid, CHIP or MinnesotaCare');
     expect(noPremiumCoverage('TX')).toBe('Medicaid or CHIP');
   });

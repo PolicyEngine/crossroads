@@ -52,7 +52,7 @@ Without a county, marketplace premiums use the state's first county in the model
 | Event | What it changes |
 | --- | --- |
 | `IncomeChange` | The head's and spouse's annual earnings |
-| `LosingEmployment` | Weeks without pay for one earner, with state unemployment insurance estimated from the state's benefit formula and the wages given; optional part-time pay. Coverage follows the months out of work (see Health coverage below). |
+| `LosingEmployment` | Weeks without pay for one earner, with state unemployment insurance estimated from the state's benefit formula and the wages given; optional part-time pay. Coverage follows the months out of work, or a plan through the job continues through COBRA (`cobra`, `cobraPremium`) (see Health coverage below). |
 | `LosingESI` | Ends employer coverage for the head, the spouse or both; children, and a spouse on the other's plan, lose it when no adult keeps a plan through their own job |
 | `NewChild` | Adds one to three newborns |
 | `Marriage`, `Divorce` | Combines or splits households |
@@ -63,11 +63,14 @@ Without a county, marketplace premiums use the state's first county in the model
 
 ## What the results count
 
-- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help, minus employer plan premiums. The premium tax credit is netted against premiums, not counted as a tax credit.
+- **Net income after health premiums**: market income plus benefits, minus taxes after credits, minus marketplace premiums after the premium tax credit and any state premium help, minus employer plan and COBRA premiums. The premium tax credit is netted against premiums, not counted as a tax credit.
 - **Medicaid and CHIP** are not given a dollar value. Moving from a marketplace plan to Medicaid shows as the premium saved, not as a loss of the tax credit.
-- **Employer coverage** (`has_esi`) makes the person ineligible for the premium tax credit. Employer plan premiums count only when entered (the employee's share, monthly in requests and links); policyengine-us takes them out of taxable wages, since they are paid before tax. An offer of employer coverage that isn't taken, and COBRA, are not modeled.
+- **Employer coverage** (`has_esi`) makes the person ineligible for the premium tax credit. Employer plan premiums count only when entered (the employee's share, monthly in requests and links); policyengine-us takes them out of taxable wages, since they are paid before tax. When both spouses are on one plan, `sharedPlan` (`you` or `spouse`) says whose job it comes through, so a job loss ends it for both.
+- **An employer offer not taken**: when one spouse holds a plan and the other isn't on it, the family coverage premium (`esiFamilyPremium`, `spouseEsiFamilyPremium`, or `spouseFamilyPremium` at marriage) is tested against the required contribution percentage of household income: 9.02% for 2025, 9.96% for 2026 and 10.22% for 2027 (Rev. Procs. 2024-35, 2025-25 and 2026-26). An affordable offer bars the credit for family members who don't take it (26 CFR 1.36B-2(c)(3)(v)); they are shown on the marketplace at the full premium. policyengine-us has no parameter for the percentage, so it lives in `crossroads/health.py`. Without an entered premium, no offer is tested.
+- **COBRA**: a job loss can keep the plan through COBRA for the months out of work at the premium entered (after tax), instead of moving to the marketplace or Medicaid.
+- **Coverage gap**: an adult under the poverty line in a state that hasn't expanded Medicaid gets neither Medicaid nor the credit; the results name this, and the Medicaid work requirement, rather than showing no coverage.
 - **Marriage** can move you and your children onto the spouse's employer plan (`joinSpousePlan`), whichever order it and a new baby come in. Links made before the choice existed keep their result: no joining.
-- **Coverage during the year**: a household is the same all year unless an event splits the year into months (`Household.months`). Losing employment does: the months out of work are weeks × 12 / 52, rounded; a plan through the lost job ends for them, for everyone on it, and returns with the job. Each month's Medicaid, CHIP and Basic Health Program eligibility comes from that month's income at its annual rate (42 CFR 435.603(h)), so UI months and months after UI runs out are tested separately. The premium tax credit uses the year's income and counts only the months of marketplace coverage (26 CFR 1.36B-3). Taxes and cash benefits use the year's actual income. The results list each person's months by coverage type.
+- **Coverage during the year**: a household is the same all year unless an event splits the year into months (`Household.months`). Losing employment does: the months out of work are weeks × 12 / 52, rounded; a plan through the lost job ends for them, for everyone on it, and returns with the job. Each month's Medicaid, CHIP and Basic Health Program eligibility comes from that month's income at its annual rate (42 CFR 435.603(h)), so UI months and months after UI runs out are tested separately. The premium tax credit uses the year's income and counts only the months of marketplace coverage (26 CFR 1.36B-3). Taxes and cash benefits use the year's actual income. The results list each person's months by coverage type. When a household had the credit paid in advance at the start of the year, on income at or over the poverty line, and the year's income ends under it, the credit is kept (26 CFR 1.36B-2(b)(6)); the first month's income stands in for the income expected at enrollment.
 - Tax credits are listed for reference but are already inside the tax rows.
 
 ## API
@@ -104,7 +107,7 @@ The address always holds the household and its changes, so any result can be sha
  &change=losing_employment&losing_employment.weeksOut=39
 ```
 
-- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage, and `esi_premium` and `spouse_esi_premium` give the monthly premiums paid for it.
+- Household: `state`, `county`, `zip`, `year`, `filing` (`single`, `married_jointly`, `married_separately`, `head_of_household`), `age`, `income`, and for married households `spouse_age` and `spouse_income`. `children=4,9` lists child ages; `esi=you|spouse|both` marks employer coverage, `esi_plan=you|spouse` says whose job one shared plan comes through, `esi_premium` and `spouse_esi_premium` give the monthly premiums paid for it, and `esi_family_premium` and `spouse_esi_family_premium` the monthly cost of family coverage for a spouse not on the plan.
 - Changes: one `change=<type>` per change, in order. Each setting is `<type>.<setting>`, using the API's parameter names, such as `moving_states.newState=TX`.
 - A link with a household and no change opens the change step.
 - Older `?s=` links still open.

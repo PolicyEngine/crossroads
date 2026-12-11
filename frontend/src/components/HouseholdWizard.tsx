@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Household, US_STATES } from '@/types';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
-import { DEFAULT_YEAR, TAX_YEARS } from '@/lib/states';
+import { DEFAULT_YEAR, ESI_AFFORDABILITY, TAX_YEARS } from '@/lib/states';
 import CountyPicker from './CountyPicker';
 
 interface HouseholdWizardProps {
@@ -30,6 +30,30 @@ const FILING_OPTIONS: { label: string; value: FilingStatus }[] = [
   { label: 'Married filing separately', value: 'married_separately' },
   { label: 'Head of household', value: 'head_of_household' },
 ];
+
+// Married households: who is on an employer plan, and through whose job.
+type PlanChoice = 'none' | 'you' | 'spouse' | 'each' | 'yours' | 'spouses';
+const PLAN_CHOICES: { value: PlanChoice; label: string }[] = [
+  { value: 'none', label: 'Neither of us' },
+  { value: 'you', label: 'Me, through my job' },
+  { value: 'spouse', label: 'My spouse, through their job' },
+  { value: 'each', label: 'Both of us, each through our own job' },
+  { value: 'yours', label: 'Both of us, through my job' },
+  { value: 'spouses', label: 'Both of us, through my spouse’s job' },
+];
+
+function planCoverage(choice: PlanChoice): Pick<Household, 'hasESI' | 'spouseHasESI' | 'sharedPlan'> {
+  return {
+    hasESI: choice !== 'none' && choice !== 'spouse',
+    spouseHasESI: choice !== 'none' && choice !== 'you',
+    sharedPlan: choice === 'yours' ? 'you' : choice === 'spouses' ? 'spouse' : undefined,
+  };
+}
+
+function planChoice(hasESI: boolean, spouseHasESI: boolean, sharedPlan?: 'you' | 'spouse'): PlanChoice {
+  if (hasESI && spouseHasESI) return sharedPlan === 'you' ? 'yours' : sharedPlan === 'spouse' ? 'spouses' : 'each';
+  return hasESI ? 'you' : spouseHasESI ? 'spouse' : 'none';
+}
 
 function optionClass(selected: boolean): string {
   return `w-full text-left px-4 py-3 rounded-xl border-2 font-medium transition-all mb-2 ${
@@ -69,22 +93,25 @@ function MoneyInput({
   );
 }
 
-/** The employee's share of an employer plan premium, per month; optional. */
+/** A monthly health premium; optional unless required is set. */
 export function PremiumField({
   value,
   onChange,
   label,
   hint = 'Your share of the premium, taken from pay. Optional: left blank, no employer premium is counted.',
+  required = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   label: string;
   hint?: string;
+  required?: boolean;
 }) {
   return (
     <div>
       <div className="text-[10px] font-semibold uppercase tracking-widest text-gray-500 mb-1.5">
-        {label} (optional)
+        {label}
+        {required ? '' : ' (optional)'}
       </div>
       <MoneyInput value={value} onChange={onChange} suffix="/mo" label={`${label}, per month`} />
       <p className="mt-1 text-xs text-gray-500">{hint}</p>
@@ -124,6 +151,9 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
   const [spouseEsiPremium, setSpouseEsiPremium] = useState<string>(
     initial?.spouseEsiPremium ? String(initial.spouseEsiPremium) : '',
   );
+  const [sharedPlan, setSharedPlan] = useState<'you' | 'spouse' | undefined>(initial?.sharedPlan);
+  const initialFamily = initial?.esiFamilyPremium ?? initial?.spouseEsiFamilyPremium;
+  const [familyPremium, setFamilyPremium] = useState<string>(initialFamily ? String(initialFamily) : '');
 
   const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(
     initial ? (initial.childAges.length > 0 ? 'yes' : null) : null,
@@ -148,7 +178,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
     if (esiTouched) {
       partial.hasESI = hasESI;
       partial.spouseHasESI = spouseHasESI;
-      Object.assign(partial, premiums(hasESI, spouseHasESI));
+      Object.assign(partial, coverageFields(hasESI, spouseHasESI));
     }
     const enteredChildAges = childAges.map(Number).filter((n) => !isNaN(n));
     if (enteredChildAges.length > 0) partial.childAges = enteredChildAges;
@@ -172,22 +202,52 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
     onPartialChange?.(buildPartial({ filingStatus: status }));
   }
 
-  /** The premiums entered for the plans the household has (monthly). */
-  function premiums(selfESI: boolean, partnerESI: boolean): Pick<Household, 'esiPremium' | 'spouseEsiPremium'> {
-    const mine = parseInt(esiPremium, 10);
-    const theirs = parseInt(spouseEsiPremium, 10);
+  /** Whose job each plan comes through and the premiums entered for them (monthly). */
+  function coverageFields(
+    selfESI: boolean,
+    partnerESI: boolean,
+    shared: 'you' | 'spouse' | undefined = sharedPlan,
+  ): Partial<Household> {
+    const both = married && selfESI && partnerESI;
+    const plan = both ? shared : undefined;
+    const youHold = selfESI && plan !== 'spouse';
+    const spouseHolds = married && partnerESI && plan !== 'you';
+    // A spouse not on the plan is offered family coverage on it.
+    const offered = married && selfESI !== partnerESI;
+    const amount = (text: string, applies: boolean) => {
+      const n = parseInt(text, 10);
+      return applies && n > 0 ? n : undefined;
+    };
     return {
-      esiPremium: selfESI && mine > 0 ? mine : undefined,
-      spouseEsiPremium: married && partnerESI && theirs > 0 ? theirs : undefined,
+      sharedPlan: plan,
+      esiPremium: amount(esiPremium, youHold),
+      spouseEsiPremium: amount(spouseEsiPremium, spouseHolds),
+      esiFamilyPremium: amount(familyPremium, offered && youHold),
+      spouseEsiFamilyPremium: amount(familyPremium, offered && spouseHolds),
     };
   }
 
-  function selectESI(selfESI: boolean, partnerESI: boolean) {
+  function pickPlan(choice: PlanChoice) {
+    const fields = planCoverage(choice);
+    if (choice === 'none') {
+      setSharedPlan(undefined);
+      selectESI(false, false, undefined);
+      return;
+    }
+    setHasESI(fields.hasESI);
+    setSpouseHasESI(fields.spouseHasESI);
+    setSharedPlan(fields.sharedPlan);
+    setEsiTouched(true);
+  }
+
+  function selectESI(selfESI: boolean, partnerESI: boolean, shared: 'you' | 'spouse' | undefined = sharedPlan) {
     setHasESI(selfESI);
     setSpouseHasESI(partnerESI);
     setEsiTouched(true);
     setStep(6);
-    onPartialChange?.(buildPartial({ hasESI: selfESI, spouseHasESI: partnerESI, ...premiums(selfESI, partnerESI) }));
+    onPartialChange?.(
+      buildPartial({ hasESI: selfESI, spouseHasESI: partnerESI, ...coverageFields(selfESI, partnerESI, shared) }),
+    );
   }
 
   function addChild() {
@@ -224,7 +284,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
       spouseIncome: married ? parseInt(spouseIncome, 10) || 0 : 0,
       hasESI,
       spouseHasESI: married ? spouseHasESI : false,
-      ...premiums(hasESI, married && spouseHasESI),
+      ...coverageFields(hasESI, married && spouseHasESI),
       childAges: numericChildAges,
       year,
     };
@@ -466,48 +526,48 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
         {step === 5 && married && (
           <form onSubmit={(e) => { e.preventDefault(); selectESI(hasESI, spouseHasESI); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">
-              Does anyone have health insurance through an employer?
+              Who has health insurance through an employer?
             </h2>
-            <p className="text-sm text-gray-500 mb-6">Check all that apply.</p>
-            <div className="flex flex-col gap-3">
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hasESI}
-                  onChange={(e) => setHasESI(e.target.checked)}
-                  className="checkbox"
-                />
-                <span className="text-sm text-gray-700">I have employer coverage</span>
-              </label>
-              {hasESI && (
-                <div className="ml-7 max-w-xs">
+            <p className="text-sm text-gray-500 mb-6">And through whose job.</p>
+            <div className="flex flex-col gap-0">
+              {PLAN_CHOICES.map((choice) => (
+                <button
+                  key={choice.value}
+                  type="button"
+                  onClick={() => pickPlan(choice.value)}
+                  className={optionClass(esiTouched && planChoice(hasESI, spouseHasESI, sharedPlan) === choice.value)}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+            {esiTouched && (hasESI || spouseHasESI) && (
+              <div className="mt-4 flex flex-col gap-4 max-w-sm">
+                {hasESI && sharedPlan !== 'spouse' && (
                   <PremiumField value={esiPremium} onChange={setEsiPremium} label="What you pay for it" />
-                </div>
-              )}
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={spouseHasESI}
-                  onChange={(e) => setSpouseHasESI(e.target.checked)}
-                  className="checkbox"
-                />
-                <span className="text-sm text-gray-700">My spouse has employer coverage</span>
-              </label>
-              {spouseHasESI && (
-                <div className="ml-7 max-w-xs">
+                )}
+                {spouseHasESI && sharedPlan !== 'you' && (
                   <PremiumField
                     value={spouseEsiPremium}
                     onChange={setSpouseEsiPremium}
                     label="What your spouse pays for it"
                   />
-                </div>
-              )}
-            </div>
+                )}
+                {hasESI !== spouseHasESI && (
+                  <PremiumField
+                    value={familyPremium}
+                    onChange={setFamilyPremium}
+                    label={hasESI ? 'What family coverage would cost you' : 'What family coverage would cost your spouse'}
+                    hint={`The share of the premium for covering you both. At ${ESI_AFFORDABILITY[year] ?? ESI_AFFORDABILITY[DEFAULT_YEAR]}% of household income or less, the plan counts as affordable, and ${hasESI ? 'your spouse' : 'you'} can’t get the premium tax credit. Optional: left blank, it isn’t tested.`}
+                  />
+                )}
+              </div>
+            )}
             <div className="flex justify-between mt-8">
               <button type="button" onClick={goBack} className="btn btn-ghost">
                 Back
               </button>
-              <button type="submit" className="btn btn-primary">
+              <button type="submit" disabled={!esiTouched} className="btn btn-primary">
                 Continue
               </button>
             </div>

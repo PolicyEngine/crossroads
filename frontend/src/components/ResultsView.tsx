@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { BenefitMetric, Household, PersonCoverage, SimulationResult } from '@/types';
+import { BenefitMetric, EmployerOffer, Household, PersonCoverage, ScenarioTotals, SimulationResult } from '@/types';
 import { coverageName, formatChange, formatCurrency, noPremiumCoverage } from '@/lib/format';
 import CliffChart from './CliffChart';
 import UnemploymentPanel from './UnemploymentPanel';
@@ -44,6 +44,7 @@ const ROW_TOOLTIPS: Record<string, string> = {
     'Benchmark marketplace premiums for the months of marketplace coverage, less the premium tax credit and any state premium help.',
   employer_premiums:
     'The share of employer plan premiums you entered, for the months the plan covers. They are paid before tax, which lowers income and payroll taxes.',
+  cobra_premiums: 'The COBRA premium you entered, for the months out of work. It is paid after tax.',
   eitc: 'Refundable federal credit for workers with low and moderate earnings.',
   ctc: 'Federal credit for each qualifying child, partly refundable.',
   other_income: 'Market income other than the rows above.',
@@ -80,19 +81,62 @@ function SummaryCard({ title, before, after, inverse = false }: SummaryCardProps
   );
 }
 
+const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
+const percent = (share: number) => `${Number((share * 100).toFixed(2))}%`;
+
+/** Why some coverage turned out as it did, in plain words. */
+function coverageExplanations(before: ScenarioTotals, after: ScenarioTotals): string[] {
+  const types = new Set<string>();
+  for (const p of [...before.coverage, ...after.coverage]) {
+    types.add(p.coverage);
+    for (const m of p.months ?? []) types.add(m.coverage);
+  }
+  const notes: string[] = [];
+  if (types.has('coverage_gap')) {
+    notes.push(
+      'Coverage gap: income under the poverty line is too low for the premium tax credit, and the state hasn’t expanded Medicaid to adults at that income. No premium is counted.',
+    );
+  }
+  if (types.has('medicaid_work_requirement')) {
+    notes.push(
+      'Medicaid’s work requirement bars both Medicaid and the premium tax credit for adults who don’t meet it.',
+    );
+  }
+  if (after.belowPovertyLineCreditKept) {
+    notes.push(
+      'The year’s income ends under the poverty line, but the premium tax credit is kept: it was paid in advance on the income expected at the start of the year (26 CFR 1.36B-2(b)(6)).',
+    );
+  }
+  const offer: EmployerOffer | undefined = after.employerOffer ?? before.employerOffer;
+  if (offer) {
+    const whose = offer.holderLabel === 'You' ? 'Your employer' : 'Your spouse’s employer';
+    const share = offer.householdIncome > 0 ? percent(offer.familyPremium / offer.householdIncome) : 'all';
+    const cost = `${whose} offers family coverage at ${money(offer.familyPremium / 12)} a month, ${share} of household income`;
+    notes.push(
+      offer.affordable
+        ? `${cost}, within the ${percent(offer.threshold)} limit. It counts as affordable, so family members who don’t take it can’t get the premium tax credit; they are shown at the full marketplace premium.`
+        : `${cost}, above the ${percent(offer.threshold)} limit, so it isn’t affordable and family members on the marketplace can still get the premium tax credit.`,
+    );
+  }
+  return notes;
+}
+
 function CoverageCard({
   before,
   after,
+  totals,
   state,
   afterState,
   hasCounty,
 }: {
   before: PersonCoverage[];
   after: PersonCoverage[];
+  totals: { before: ScenarioTotals; after: ScenarioTotals };
   state: string;
   afterState: string;
   hasCounty: boolean;
 }) {
+  const explanations = coverageExplanations(totals.before, totals.after);
   // People are matched by label: a change can add or remove people.
   const labels = Array.from(new Set([...before.map((p) => p.label), ...after.map((p) => p.label)]));
   const find = (list: PersonCoverage[], label: string) => list.find((p) => p.label === label);
@@ -123,6 +167,13 @@ function CoverageCard({
           </tbody>
         </table>
       </div>
+      {explanations.length > 0 && (
+        <div className="mt-3 space-y-1.5 text-sm text-gray-700">
+          {explanations.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      )}
       <div className="mt-3 space-y-1.5 text-xs text-gray-500">
         <p>
           Net income after health premiums counts no premium for {noPremiumCoverage(afterState)} coverage and the
@@ -137,7 +188,8 @@ function CoverageCard({
         )}
         <p>
           Employer plan premiums count only when entered: the employee&apos;s share, paid before tax. Children are
-          assumed to be on an adult&apos;s employer plan. Coverage is the same all year except around a job loss,
+          assumed to be on an adult&apos;s employer plan. An employer&apos;s offer of family coverage to someone not
+          on the plan is tested for affordability only when its cost is entered. Coverage is the same all year except around a job loss,
           when each month follows that month&apos;s income: Medicaid, CHIP and Basic Health Program eligibility go by
           monthly income, and the premium tax credit uses the year&apos;s income for the months of marketplace
           coverage.
@@ -374,8 +426,7 @@ function Assumptions({ result }: { result: SimulationResult }) {
         {result.unemployment.length > 0 && (
           <li>
             A job loss is modeled as weeks without pay, then a return to the same pay. An employer plan through the
-            job ends for the months out of work and returns with the job; COBRA continuation coverage is not
-            modeled.
+            job ends for the months out of work, or continues through COBRA when chosen, and returns with the job.
           </li>
         )}
         <li>Benefits assume everyone eligible takes them up. Assets, expenses and local programs are mostly not modeled.</li>
@@ -431,6 +482,7 @@ export default function ResultsView({
       <CoverageCard
         before={result.before.coverage}
         after={result.after.coverage}
+        totals={{ before: result.before, after: result.after }}
         state={household.state}
         afterState={afterState}
         hasCounty={Boolean(household.county)}

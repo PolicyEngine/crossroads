@@ -32,6 +32,7 @@ const PARAM_TYPES: Record<string, ParamType> = {
   spouseHasESI: 'boolean',
   spouseEsiPremium: 'number',
   joinSpousePlan: 'boolean',
+  spouseFamilyPremium: 'number',
   spouseChildAges: 'numbers',
   childrenKeeping: 'number',
   newState: 'string',
@@ -44,6 +45,8 @@ const PARAM_TYPES: Record<string, ParamType> = {
   claimMonth: 'number',
   quarterlyWages: 'numbers',
   partTimeWeeklyEarnings: 'number',
+  cobra: 'boolean',
+  cobraPremium: 'number',
   weeksWorked: 'number',
   hoursPerWeek: 'number',
 };
@@ -73,10 +76,14 @@ export function scenarioQuery(household: Household, events: SelectedEvent[]): st
   const spouseESI = married && household.spouseHasESI;
   const esi = household.hasESI ? (spouseESI ? 'both' : 'you') : spouseESI ? 'spouse' : null;
   if (esi) pairs.push(['esi', esi]);
-  if (household.hasESI && household.esiPremium) pairs.push(['esi_premium', String(household.esiPremium)]);
-  if (spouseESI && household.spouseEsiPremium) {
-    pairs.push(['spouse_esi_premium', String(household.spouseEsiPremium)]);
-  }
+  if (esi === 'both' && household.sharedPlan) pairs.push(['esi_plan', household.sharedPlan]);
+  const optional: [string, number | undefined, boolean][] = [
+    ['esi_premium', household.esiPremium, household.hasESI],
+    ['spouse_esi_premium', household.spouseEsiPremium, spouseESI],
+    ['esi_family_premium', household.esiFamilyPremium, household.hasESI],
+    ['spouse_esi_family_premium', household.spouseEsiFamilyPremium, spouseESI],
+  ];
+  for (const [key, value, covered] of optional) if (covered && value) pairs.push([key, String(value)]);
   for (const event of events) {
     pairs.push(['change', event.type]);
     for (const [name, value] of Object.entries(event.params)) {
@@ -158,10 +165,21 @@ export function readScenario(search: string | URLSearchParams): Scenario | null 
   if (county) household.county = county.toUpperCase();
   const zip = query.get('zip');
   if (zip) household.zipCode = zip;
-  const premium = number('esi_premium', 0);
-  if (household.hasESI && premium > 0) household.esiPremium = premium;
-  const spousePremium = number('spouse_esi_premium', 0);
-  if (household.spouseHasESI && spousePremium > 0) household.spouseEsiPremium = spousePremium;
+  const plan = query.get('esi_plan');
+  if (household.hasESI && household.spouseHasESI && (plan === 'you' || plan === 'spouse')) household.sharedPlan = plan;
+  const amount = (key: string, covered: boolean) => {
+    const value = number(key, 0);
+    return covered && value > 0 ? value : undefined;
+  };
+  const premiums = {
+    esiPremium: amount('esi_premium', household.hasESI),
+    spouseEsiPremium: amount('spouse_esi_premium', household.spouseHasESI),
+    esiFamilyPremium: amount('esi_family_premium', household.hasESI),
+    spouseEsiFamilyPremium: amount('spouse_esi_family_premium', household.spouseHasESI),
+  };
+  for (const [key, value] of Object.entries(premiums)) {
+    if (value !== undefined) (household as unknown as Record<string, number>)[key] = value;
+  }
 
   const events = query
     .getAll('change')
