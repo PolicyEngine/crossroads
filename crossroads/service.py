@@ -154,8 +154,9 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             quarterly_wages=None if quarters is None else [float(q) for q in quarters],
             weeks_worked=None if weeks_worked is None else int(weeks_worked),
             hours_per_week=float(params.get("hoursPerWeek", 40)),
+            # partTimeWeeklyHours, sent by older links, is ignored: no state
+            # model reads hours worked in a claimed week any more.
             part_time_weekly_earnings=float(params.get("partTimeWeeklyEarnings", 0)),
-            part_time_weekly_hours=float(params.get("partTimeWeeklyHours", 0)),
             claim_month=int(params.get("claimMonth", 12)),
         )
     if event_type == "losing_esi":

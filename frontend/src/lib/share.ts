@@ -42,7 +42,6 @@ const PARAM_TYPES: Record<string, ParamType> = {
   claimMonth: 'number',
   quarterlyWages: 'numbers',
   partTimeWeeklyEarnings: 'number',
-  partTimeWeeklyHours: 'number',
   weeksWorked: 'number',
   hoursPerWeek: 'number',
 };

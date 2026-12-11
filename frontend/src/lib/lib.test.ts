@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Household } from '@/types';
+import { Household, US_STATES } from '@/types';
 import { decodeScenario, encodeScenario, readScenario, scenarioQuery } from '@/lib/share';
 import { TAX_YEARS } from '@/lib/states';
 import { getAvailableEvents } from '@/lib/events';
@@ -110,11 +110,11 @@ describe('available changes', () => {
     expect(types(single)).not.toContain('losing_esi');
   });
 
-  it('marks losing employment unavailable where UI is not modeled', () => {
-    const montana = getAvailableEvents({ ...HOUSEHOLD, state: 'MT' }).find((e) => e.type === 'losing_employment');
-    expect(montana?.unavailable).toBe('Unemployment insurance for Montana is not modeled yet');
-    const california = getAvailableEvents(HOUSEHOLD).find((e) => e.type === 'losing_employment');
-    expect(california?.unavailable).toBeUndefined();
+  it('offers losing employment in every state', () => {
+    for (const { code } of US_STATES) {
+      const event = getAvailableEvents({ ...HOUSEHOLD, state: code }).find((e) => e.type === 'losing_employment');
+      expect(event?.unavailable, code).toBeUndefined();
+    }
   });
 
   it('marks losing employment unavailable before 2026', () => {

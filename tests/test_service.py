@@ -53,10 +53,13 @@ def test_missing_event_is_an_error():
     assert "error" in service.simulate({"household": HOUSEHOLD})
 
 
-def test_pending_state_message():
+def test_old_part_time_hours_param_is_ignored():
+    # Links made before hours were dropped still open.
     r = service.simulate({"household": {**HOUSEHOLD, "state": "MT"},
-                          "lifeEvent": {"type": "losing_employment", "params": {}}})
-    assert r == {"error": "Unemployment insurance for Montana is not modeled yet"}
+                          "lifeEvent": {"type": "losing_employment",
+                                        "params": {"partTimeWeeklyHours": 20}}})
+    assert "error" not in r
+    assert r["unemployment"][0]["stateName"] == "Montana"
 
 
 def test_response_adds_up():

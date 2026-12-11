@@ -17,7 +17,9 @@ The package, the Modal image and CI install policyengine-us at an exact commit. 
 
 To move the pin, change all three, run the tests, and:
 
-- update `UI_PENDING_STATES` and `UI_YEARS` in `crossroads/config.py` and `frontend/src/lib/states.ts` if the model's unemployment insurance coverage changed;
+- map any new or renamed state unemployment insurance input in `crossroads/ui_inputs.py`, or list it in `DEFAULTED_INPUTS` with a reason (`tests/test_unemployment_insurance.py` names the ones it doesn't know);
+- sort any new program in the model's health benefits list into `crossroads/health.py` (`tests/test_health.py` names it);
+- update `UI_YEARS` in `crossroads/config.py` and `frontend/src/lib/states.ts` if the years with every state's rules changed;
 - run `PYTHONPATH=. python scripts/export_counties.py` to refresh the county list (`tests/test_counties.py` fails until you do).
 
 ## Python quick start
@@ -57,7 +59,7 @@ Without a county, marketplace premiums use the state's first county in the model
 | `Move` | Moves to another state |
 | `Pregnancy`, `JobChange`, `Unemployment`, `Retirement`, `MedicareTransition`, `ChildAgingOut` | Available in the package, not offered on the site |
 
-`Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 and 2027 tax years in every state except Connecticut, Delaware, Hawaii, Montana, Nevada and West Virginia, whose rules are not in the pinned model yet. For 2027, states that haven't published 2027 benefit amounts use their latest values. The site offers tax years 2025 to 2027.
+`Unemployment` takes a benefit amount as given; `LosingEmployment` computes it. Unemployment insurance is modeled for the 2026 and 2027 tax years in all 50 states and DC. policyengine-us adds its own estimate of state unemployment insurance to income when a person reports none; `LosingEmployment` reports the benefit it computes, so it is counted once. For 2027, states that haven't published 2027 benefit amounts use their latest values. The site offers tax years 2025 to 2027.
 
 ## What the results count
 

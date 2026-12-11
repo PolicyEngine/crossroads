@@ -91,7 +91,6 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
   const [payVaried, setPayVaried] = useState(false);
   const [quarters, setQuarters] = useState<string[]>([]);
   const [partTimePay, setPartTimePay] = useState('');
-  const [partTimeHours, setPartTimeHours] = useState('');
   const [weeksWorked, setWeeksWorked] = useState('');
   const [hoursPerWeek, setHoursPerWeek] = useState('40');
   const jobPay = jobWho === 'spouse' ? household.spouseIncome ?? 0 : household.income;
@@ -117,7 +116,6 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
     setPayVaried(false);
     setQuarters([]);
     setPartTimePay('');
-    setPartTimeHours('');
     setWeeksWorked('');
     setHoursPerWeek('40');
   }
@@ -164,7 +162,6 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
         };
         if (payVaried) params.quarterlyWages = quarters.map((q) => parseInt(q, 10) || 0);
         if (partTimePay) params.partTimeWeeklyEarnings = parseInt(partTimePay, 10) || 0;
-        if (partTimeHours) params.partTimeWeeklyHours = parseInt(partTimeHours, 10) || 0;
         if (weeksWorked) params.weeksWorked = parseInt(weeksWorked, 10);
         if (hoursPerWeek && hoursPerWeek !== '40') params.hoursPerWeek = parseInt(hoursPerWeek, 10) || 40;
         return params;
@@ -619,18 +616,6 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
                         className={inputClass()}
                       />
                       <p className="mt-1 text-xs text-gray-500">Most states reduce the weekly benefit for earnings.</p>
-                    </div>
-                    <div>
-                      <FieldLabel>Part-time hours per week</FieldLabel>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={partTimeHours}
-                        onChange={(e) => setPartTimeHours(e.target.value.replace(/[^0-9]/g, ''))}
-                        placeholder="0"
-                        className={inputClass()}
-                      />
-                      <p className="mt-1 text-xs text-gray-500">Used in New York and Utah.</p>
                     </div>
                   </div>
                   <details className="text-sm text-gray-700">
