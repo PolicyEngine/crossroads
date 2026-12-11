@@ -7,6 +7,7 @@ import ResultsView from '@/components/ResultsView';
 import { Household, LifeEventType, SimulationResult, SelectedEvent, LIFE_EVENTS, US_STATES } from '@/types';
 import { readScenario, scenarioQuery } from '@/lib/share';
 import { CountyList, countyName, useCounties } from '@/lib/counties';
+import { MONTH_NAMES } from '@/lib/format';
 
 interface SavedScenario {
   id: string;
@@ -457,9 +458,10 @@ function PartialSummary({ partial }: { partial: Partial<Household> }) {
         : partial.sharedPlan === 'spouse'
           ? ', one plan through your spouse’s job'
           : '';
+    const kids = partial.childrenOnPlan === false ? ', children not on it' : '';
     items.push({
       label: 'Job coverage',
-      value: covered ? `Yes${through}${premium > 0 ? `, $${premium.toLocaleString()}/mo` : ''}` : 'No',
+      value: covered ? `Yes${through}${kids}${premium > 0 ? `, $${premium.toLocaleString()}/mo` : ''}` : 'No',
     });
   }
   if (partial.childAges && partial.childAges.length > 0) {
@@ -571,6 +573,18 @@ function describeScenarioChanges(
         const plan = params.joinSpousePlan ? 'joining spouse’s employer plan' : 'spouse has an employer plan';
         out.push({ label: 'Coverage', text: premium ? `${plan}, $${premium.toLocaleString()}/mo` : plan });
       }
+      const family = (params.familyPremium ?? params.spouseFamilyPremium) as number | undefined;
+      if (family) out.push({ label: 'Family coverage', text: `$${family.toLocaleString()}/mo` });
+      return out;
+    }
+    case 'new_job': {
+      const who = params.who === 'spouse' ? 'Your spouse' : 'You';
+      const pay = (params.newIncome as number | undefined) ?? 0;
+      const month = MONTH_NAMES[((params.startMonth as number | undefined) ?? 1) - 1];
+      out.push({ label: 'New job', text: `${who}, ${fmt(pay)} a year from ${month}` });
+      const premium = params.esiPremium as number | undefined;
+      const plan = params.hasESI ? `employer plan${premium ? `, $${premium.toLocaleString()}/mo` : ''}` : 'no employer plan';
+      out.push({ label: 'Coverage', text: plan });
       return out;
     }
     case 'divorce': {
@@ -606,6 +620,8 @@ function describeScenarioChanges(
           after: fmt(newSpouseIncome),
         });
       }
+      const startMonth = params.startMonth as number | undefined;
+      if (startMonth && startMonth > 1) out.push({ label: 'Starting', text: MONTH_NAMES[startMonth - 1] });
       return out;
     }
     case 'losing_employment': {

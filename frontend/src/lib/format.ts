@@ -35,6 +35,21 @@ export const noPremiumCoverage = (state: string) =>
     ? `Medicaid, CHIP or ${BASIC_HEALTH_PROGRAM_NAMES[state]}`
     : 'Medicaid or CHIP';
 
+export const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
 export function coverageName(coverage: CoverageType, state: string): string {
   switch (coverage) {
     case 'employer':

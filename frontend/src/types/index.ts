@@ -19,6 +19,8 @@ export interface Household {
   spouseEsiPremium?: number;
   /** Monthly employee share for family coverage on a plan the spouse isn't on. */
   esiFamilyPremium?: number;
+  /** False when the children aren't on the employer plan (for instance, on CHIP instead). */
+  childrenOnPlan?: boolean;
   spouseEsiFamilyPremium?: number;
   year: number;
 }
@@ -28,6 +30,7 @@ export type LifeEventType =
   | 'moving_states'
   | 'getting_married'
   | 'changing_income'
+  | 'new_job'
   | 'losing_employment'
   | 'divorce'
   | 'losing_esi';
@@ -115,6 +118,8 @@ export interface EmployerOffer {
   householdIncome: number;
   threshold: number; // share of household income, e.g. 0.0996
   affordable: boolean;
+  /** Months of the year the offer stands (12 unless coverage changes during the year). */
+  months: number;
 }
 
 export interface UnemploymentEstimate {
@@ -175,6 +180,11 @@ export const LIFE_EVENTS: LifeEvent[] = [
     type: 'changing_income',
     label: 'Changing income',
     description: 'A raise or a pay cut',
+  },
+  {
+    type: 'new_job',
+    label: 'Starting a new job',
+    description: 'New pay from a chosen month, with or without a health plan',
   },
   {
     type: 'losing_employment',

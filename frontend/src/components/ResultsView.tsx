@@ -111,7 +111,8 @@ function coverageExplanations(before: ScenarioTotals, after: ScenarioTotals): st
   if (offer) {
     const whose = offer.holderLabel === 'You' ? 'Your employer' : 'Your spouse’s employer';
     const share = offer.householdIncome > 0 ? percent(offer.familyPremium / offer.householdIncome) : 'all';
-    const cost = `${whose} offers family coverage at ${money(offer.familyPremium / 12)} a month, ${share} of household income`;
+    const span = offer.months < 12 ? ` for ${offer.months} month${offer.months === 1 ? '' : 's'} of the year` : '';
+    const cost = `${whose} offers family coverage${span} at ${money(offer.familyPremium / 12)} a month, ${share} of household income`;
     notes.push(
       offer.affordable
         ? `${cost}, within the ${percent(offer.threshold)} limit. It counts as affordable, so family members who don’t take it can’t get the premium tax credit; they are shown at the full marketplace premium.`
@@ -188,11 +189,12 @@ function CoverageCard({
         )}
         <p>
           Employer plan premiums count only when entered: the employee&apos;s share, paid before tax. Children are
-          assumed to be on an adult&apos;s employer plan. An employer&apos;s offer of family coverage to someone not
-          on the plan is tested for affordability only when its cost is entered. Coverage is the same all year except around a job loss,
-          when each month follows that month&apos;s income: Medicaid, CHIP and Basic Health Program eligibility go by
-          monthly income, and the premium tax credit uses the year&apos;s income for the months of marketplace
-          coverage.
+          on an adult&apos;s employer plan unless the household says they aren&apos;t. An employer&apos;s offer of
+          family coverage to someone not on the plan is tested for affordability only when its cost is entered.
+          Coverage is the same all year unless a change starts partway through it (a job loss, or a new job or
+          income change from a later month); then each month follows that month&apos;s income: Medicaid, CHIP and
+          Basic Health Program eligibility go by monthly income, and the premium tax credit uses the year&apos;s
+          income for the months of marketplace coverage.
         </p>
       </div>
     </div>
@@ -429,6 +431,11 @@ function Assumptions({ result }: { result: SimulationResult }) {
             job ends for the months out of work, or continues through COBRA when chosen, and returns with the job.
           </li>
         )}
+        <li>
+          When a change starts partway through the year (a job loss, or a new job or income change from a later
+          month), SNAP, WIC, SSI and TANF are figured month by month from each month&apos;s income. Taxes, tax credits
+          and other benefits use the year&apos;s income.
+        </li>
         <li>Benefits assume everyone eligible takes them up. Assets, expenses and local programs are mostly not modeled.</li>
       </ul>
     </div>

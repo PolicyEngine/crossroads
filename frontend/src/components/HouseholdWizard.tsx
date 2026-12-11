@@ -154,6 +154,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
   const [sharedPlan, setSharedPlan] = useState<'you' | 'spouse' | undefined>(initial?.sharedPlan);
   const initialFamily = initial?.esiFamilyPremium ?? initial?.spouseEsiFamilyPremium;
   const [familyPremium, setFamilyPremium] = useState<string>(initialFamily ? String(initialFamily) : '');
+  const [childrenOnPlan, setChildrenOnPlan] = useState<boolean>(initial?.childrenOnPlan !== false);
 
   const [hasKids, setHasKids] = useState<'yes' | 'no' | null>(
     initial ? (initial.childAges.length > 0 ? 'yes' : null) : null,
@@ -212,8 +213,11 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
     const plan = both ? shared : undefined;
     const youHold = selfESI && plan !== 'spouse';
     const spouseHolds = married && partnerESI && plan !== 'you';
-    // A spouse not on the plan is offered family coverage on it.
-    const offered = married && selfESI !== partnerESI;
+    // Children not on the plan, when someone has one.
+    const kidsOff = !childrenOnPlan && hasKids === 'yes' && childAges.length > 0 && (youHold || spouseHolds);
+    // A spouse or children not on the plan are offered family coverage on it
+    // (on yours when you each have a plan).
+    const offered = (married && selfESI !== partnerESI) || kidsOff;
     const amount = (text: string, applies: boolean) => {
       const n = parseInt(text, 10);
       return applies && n > 0 ? n : undefined;
@@ -223,7 +227,8 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
       esiPremium: amount(esiPremium, youHold),
       spouseEsiPremium: amount(spouseEsiPremium, spouseHolds),
       esiFamilyPremium: amount(familyPremium, offered && youHold),
-      spouseEsiFamilyPremium: amount(familyPremium, offered && spouseHolds),
+      spouseEsiFamilyPremium: amount(familyPremium, offered && !youHold && spouseHolds),
+      childrenOnPlan: kidsOff ? false : undefined,
     };
   }
 
@@ -652,6 +657,33 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
                 Add child
               </button>
             </div>
+            {(hasESI || (married && spouseHasESI)) && (
+              <div className="mt-6 max-w-md">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-gray-500 mb-1.5">
+                  Are your children on the employer plan?
+                </div>
+                <div className="flex flex-col gap-1.5 text-sm text-gray-700">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="children-on-plan" checked={childrenOnPlan} onChange={() => setChildrenOnPlan(true)} />
+                    Yes
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="children-on-plan" checked={!childrenOnPlan} onChange={() => setChildrenOnPlan(false)} />
+                    No (for instance, they have Medicaid or CHIP)
+                  </label>
+                </div>
+                {!childrenOnPlan && !(married && hasESI !== spouseHasESI) && (
+                  <div className="mt-3 max-w-xs">
+                    <PremiumField
+                      value={familyPremium}
+                      onChange={setFamilyPremium}
+                      label="What family coverage would cost"
+                      hint={`The share of the premium for covering the children too. At ${ESI_AFFORDABILITY[year] ?? ESI_AFFORDABILITY[DEFAULT_YEAR]}% of household income or less, the plan counts as affordable, and children not on it can’t get the premium tax credit; Medicaid and CHIP don’t depend on it. Optional: left blank, it isn’t tested.`}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-between mt-8">
               <button
                 type="button"

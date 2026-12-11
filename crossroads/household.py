@@ -103,6 +103,9 @@ class Household:
     year: int = YEAR
     county: str | None = None  # County name or policyengine-us code; sets the ACA rating area
     zip_code: str | None = None  # Splits Los Angeles County's two rating areas
+    # Children are on an adult's employer plan when one has employer coverage,
+    # unless this is False (for instance, children on CHIP instead).
+    children_on_plan: bool = True
     # Health coverage can change during the year. When an event splits the
     # year (Losing employment), months holds the household as it stands in
     # each of the 12 months, with incomes at that month's annual rate; the
@@ -218,6 +221,7 @@ class Household:
             year=self.year,
             county=self.county,
             zip_code=self.zip_code,
+            children_on_plan=self.children_on_plan,
         )
         if self.months is not None:
             copies: dict[int, Household] = {}

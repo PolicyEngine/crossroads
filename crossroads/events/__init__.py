@@ -11,6 +11,7 @@ from .marriage import Marriage
 from .medicare_transition import MedicareTransition
 from .move import Move
 from .new_child import NewChild
+from .new_job import NewJob
 from .pregnancy import Pregnancy
 from .retirement import Retirement
 from .unemployment import Unemployment
@@ -29,6 +30,7 @@ __all__ = [
     "MedicareTransition",
     "Move",
     "NewChild",
+    "NewJob",
     "Pregnancy",
     "Retirement",
     "Unemployment",

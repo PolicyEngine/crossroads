@@ -120,3 +120,22 @@ def test_job_loss_reads_cobra():
     event = service.create_event_from_request(
         "losing_employment", {"weeksOut": 26, "cobra": True, "cobraPremium": 800}, household)
     assert event.cobra and event.cobra_premium == 9_600
+
+
+def test_children_off_the_plan_and_new_job_fields():
+    household = service.create_household_from_request(
+        {"state": "TX", "income": 45_000, "hasESI": True, "childAges": [8], "childrenOnPlan": False,
+         "esiFamilyPremium": 300})
+    assert household.children_on_plan is False
+    assert not household.members[1].has_esi
+    assert household.members[0].esi_family_premium == 3_600
+    job = service.create_event_from_request("new_job", {
+        "newIncome": 50_000, "startMonth": 7, "hasESI": True, "esiPremium": 200,
+        "spouseJoins": False, "familyPremium": 500}, household)
+    assert (job.new_employment_income, job.start_month, job.esi_premium, job.family_premium) == (50_000, 7, 2_400, 6_000)
+    raise_ = service.create_event_from_request("changing_income", {"newIncome": 50_000, "startMonth": 10}, household)
+    assert raise_.start_month == 10
+    with pytest.raises(ValueError, match="startMonth"):
+        service.create_event_from_request("changing_income", {"newIncome": 1, "startMonth": 13}, household)
+    marriage = service.create_event_from_request("getting_married", {"spouseAge": 30, "familyPremium": 250}, household)
+    assert marriage.family_premium == 3_000

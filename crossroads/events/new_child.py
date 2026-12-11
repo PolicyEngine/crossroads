@@ -32,8 +32,9 @@ class NewChild(LifeEvent):
     def apply(self, household: Household) -> Household:
         """Add a new child to the household."""
         new_household = household.copy()
-        # A child joins an adult's employer plan when one has employer coverage.
-        family_esi = any(m.has_esi for m in new_household.adults)
+        # A child joins an adult's employer plan when one has employer coverage
+        # and the household's children are on it.
+        family_esi = new_household.children_on_plan and any(m.has_esi for m in new_household.adults)
         for _ in range(self.count):
             new_household.add_member(Person(age=self.age, has_esi=family_esi))
         return new_household

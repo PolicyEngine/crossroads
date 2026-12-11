@@ -49,6 +49,11 @@ const PARAM_TYPES: Record<string, ParamType> = {
   cobraPremium: 'number',
   weeksWorked: 'number',
   hoursPerWeek: 'number',
+  startMonth: 'number',
+  hasESI: 'boolean',
+  esiPremium: 'number',
+  spouseJoins: 'boolean',
+  familyPremium: 'number',
 };
 
 const isMarried = (status: Household['filingStatus']) =>
@@ -84,6 +89,9 @@ export function scenarioQuery(household: Household, events: SelectedEvent[]): st
     ['spouse_esi_family_premium', household.spouseEsiFamilyPremium, spouseESI],
   ];
   for (const [key, value, covered] of optional) if (covered && value) pairs.push([key, String(value)]);
+  if (household.childrenOnPlan === false && household.childAges.length > 0 && (household.hasESI || spouseESI)) {
+    pairs.push(['children_on_plan', 'no']);
+  }
   for (const event of events) {
     pairs.push(['change', event.type]);
     for (const [name, value] of Object.entries(event.params)) {
@@ -179,6 +187,10 @@ export function readScenario(search: string | URLSearchParams): Scenario | null 
   };
   for (const [key, value] of Object.entries(premiums)) {
     if (value !== undefined) (household as unknown as Record<string, number>)[key] = value;
+  }
+  const covered = household.hasESI || household.spouseHasESI;
+  if (query.get('children_on_plan') === 'no' && covered && household.childAges.length > 0) {
+    household.childrenOnPlan = false;
   }
 
   const events = query

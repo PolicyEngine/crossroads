@@ -24,6 +24,7 @@ from .events import (
     MedicareTransition,
     Move,
     NewChild,
+    NewJob,
     Pregnancy,
     Retirement,
     Unemployment,
@@ -96,16 +97,19 @@ def create_household_from_request(data: dict) -> Household:
         if member.holds_esi:
             member.esi_family_premium = _optional_annual_premium(data, key)
     child_ages = list(data.get("childAges") or [])
+    children_on_plan = bool(data.get("childrenOnPlan", True))
     if len(child_ages) > MAX_CHILDREN:
         raise ValueError(f"At most {MAX_CHILDREN} children")
-    # Children are on an adult's employer plan when one has employer coverage.
-    family_esi = any(m.has_esi for m in members)
+    # Children are on an adult's employer plan when one has employer
+    # coverage, unless the household says they aren't.
+    family_esi = children_on_plan and any(m.has_esi for m in members)
     for age in child_ages:
         age = int(age)
         if not 0 <= age <= 25:
             raise ValueError("Child ages must be between 0 and 25")
         members.append(Person(age=age, has_esi=family_esi))
-    return Household(state=state, members=members, year=year, county=county, zip_code=zip_code)
+    return Household(state=state, members=members, year=year, county=county, zip_code=zip_code,
+                     children_on_plan=children_on_plan)
 
 
 def _years_text() -> str:
@@ -138,6 +142,11 @@ def _member_index(household: Household, who: str) -> int:
     raise ValueError("The household has no spouse" if who == "spouse" else "The household has no head")
 
 
+def _start_month(params: dict) -> int:
+    """The month a change starts, 1 (January, the whole year) to 12."""
+    return int(_number(params, "startMonth", 1, 1, 12))
+
+
 def _optional_float(params: dict, key: str) -> float | None:
     value = params.get(key)
     return None if value is None else float(value)
@@ -168,11 +177,24 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             spouse_esi_family_premium=(
                 _optional_annual_premium(params, "spouseFamilyPremium") if spouse_esi else None
             ),
+            family_premium=_optional_annual_premium(params, "familyPremium"),
         )
     if event_type == "changing_income":
         return IncomeChange(
             new_head_income=_optional_float(params, "newIncome"),
             new_spouse_income=_optional_float(params, "newSpouseIncome"),
+            start_month=_start_month(params),
+        )
+    if event_type == "new_job":
+        has_esi = bool(params.get("hasESI", False))
+        return NewJob(
+            member_index=_member_index(household, str(params.get("who", "you"))),
+            new_employment_income=_number(params, "newIncome", 0, 0, MAX_INCOME),
+            start_month=_start_month(params),
+            has_esi=has_esi,
+            esi_premium=_annual_premium(params, "esiPremium") if has_esi else 0.0,
+            spouse_joins=bool(params.get("spouseJoins", True)),
+            family_premium=_optional_annual_premium(params, "familyPremium") if has_esi else None,
         )
     if event_type == "losing_employment":
         quarters = params.get("quarterlyWages")

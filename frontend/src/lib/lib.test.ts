@@ -69,6 +69,28 @@ describe('deep links', () => {
     expect(readScenario('?state=CA&income=1&esi_premium=150')?.household.esiPremium).toBeUndefined();
   });
 
+  it('carries children off the plan, a new job and start months', () => {
+    const household: Household = { ...LA_HOUSEHOLD, childrenOnPlan: false, esiFamilyPremium: 400 };
+    const events = [
+      { type: 'changing_income' as const, params: { newIncome: 70000, newSpouseIncome: 30000, startMonth: 10 } },
+      {
+        type: 'new_job' as const,
+        params: { who: 'spouse', newIncome: 45000, startMonth: 7, hasESI: true, esiPremium: 250, spouseJoins: false, familyPremium: 600 },
+      },
+    ];
+    const query = scenarioQuery(household, events);
+    expect(query).toContain('&esi_family_premium=400&children_on_plan=no');
+    expect(query).toContain('&new_job.startMonth=7&new_job.hasESI=true');
+    expect(readScenario(query)).toEqual({ household, events });
+    // children_on_plan needs children and a plan.
+    expect(readScenario('?state=CA&children_on_plan=no&children=4')?.household.childrenOnPlan).toBeUndefined();
+    const single: Household = { ...HOUSEHOLD, filingStatus: 'single', spouseAge: 30, spouseIncome: 0, childAges: [], hasESI: true };
+    const marriage = [
+      { type: 'getting_married' as const, params: { spouseAge: 30, spouseIncome: 0, spouseHasESI: false, familyPremium: 250, spouseChildAges: [] } },
+    ];
+    expect(readScenario(scenarioQuery(single, marriage))).toEqual({ household: single, events: marriage });
+  });
+
   it('carries whose job a shared plan comes through, the family premium and COBRA', () => {
     const shared: Household = { ...LA_HOUSEHOLD, spouseHasESI: true, sharedPlan: 'spouse', spouseEsiPremium: 500 };
     const query = scenarioQuery(shared, []);

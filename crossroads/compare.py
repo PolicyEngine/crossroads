@@ -64,6 +64,15 @@ MONTHLY_ELIGIBILITY = (
     "is_chip_eligible",
     "is_basic_health_program_eligible",
 )
+# Benefits figured month by month from that month's income: SNAP (7 CFR
+# 273.10(e)(1), net monthly income), WIC (7 CFR 246.7(d)(2)(i): families with
+# an unemployed adult qualify on income during the period of unemployment),
+# SSI (20 CFR 416.1100: "We count income on a monthly basis"; the
+# two-month lag of 416.420(a) is not modeled) and TANF, which states also
+# figure by month. In a year split into months, each is the sum over the
+# months of that month's household's amount; other benefits and taxes use
+# the year's income.
+MONTHLY_BENEFITS = ("snap", "wic", "ssi", "tanf")
 MARKETPLACE_VARIABLES = (
     "premium_tax_credit_in_force",
     "selected_marketplace_plan_premium_proxy",
@@ -203,7 +212,8 @@ def run_household(household: Household) -> dict[str, Any]:
     - months: each distinct month's household, with incomes at that
       month's annual rate, sets Medicaid, CHIP and Basic Health Program
       eligibility, which go by current monthly income (42 CFR
-      435.603(h)); the premium tax credit uses the year's income and counts
+      435.603(h)), and SNAP, WIC, SSI and TANF (MONTHLY_BENEFITS), which
+      the first run already has; the premium tax credit uses the year's income and counts
       only the months of marketplace coverage (26 CFR 1.36B-3), so each
       month's run counts for its share of the 12 months;
     - a year that ends under the poverty line after a split keeps the
@@ -228,6 +238,13 @@ def run_household(household: Household) -> dict[str, Any]:
         sim = simulation(annual)
     arrays = _household_arrays(sim, year)
     values = {k: float(v[0]) for k, v in arrays.items()}
+    if split:
+        for v in MONTHLY_BENEFITS:
+            by_month = sum(months / 12 * float(arrays[v][g + 1]) for g, (_, months) in enumerate(groups))
+            difference = by_month - values[v]
+            values[v] = by_month
+            values["household_benefits"] += difference
+            values["household_net_income"] += difference
     income = float(sim.calculate("aca_magi", year)[0])
     fraction = sim.calculate("aca_magi_fraction", year)
     # The first month's household is the year as expected at enrollment.
@@ -300,10 +317,14 @@ def run_household(household: Household) -> dict[str, Any]:
 
     summary = summarize(values, health=health)
     summary["coverage"] = _coverage(household, labels)
-    offer = next((o for o in offers if o), None)
+    # The latest month's offer, with the months it stands.
+    offer = next((o for o in reversed(offers) if o), None)
     if offer:
+        key = lambda o: o and (o["holder"], o["familyPremium"], o["affordable"])  # noqa: E731
+        months = sum(n for o, (_, n) in zip(offers, groups) if key(o) == key(offer))
         offer = {k: v for k, v in offer.items() if k != "barred"}
         offer["holderLabel"] = _get_person_label(offer["holder"], household)
+        offer["months"] = months
         summary["employerOffer"] = offer
     if protected:
         summary["belowPovertyLineCreditKept"] = True
