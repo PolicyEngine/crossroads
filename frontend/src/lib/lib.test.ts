@@ -253,3 +253,16 @@ describe('backend URL', () => {
     expect(backendUrl('simulate')).toBe('https://api.example.org/api/simulate');
   });
 });
+
+describe('analytics', () => {
+  it('gives every form an action without the address query', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const dir = join(__dirname, '..', 'components');
+    const tags = readdirSync(dir)
+      .filter((f) => f.endsWith('.tsx'))
+      .flatMap((f) => readFileSync(join(dir, f), 'utf8').match(/<form[\s>][^>]*>/g) ?? []);
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) expect(tag).toContain('action={FORM_ACTION}');
+  });
+});

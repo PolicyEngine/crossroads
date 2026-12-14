@@ -6,7 +6,7 @@ import { getAvailableEvents, isMarried } from '@/lib/events';
 import { DEFAULT_YEAR, ESI_AFFORDABILITY } from '@/lib/states';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
 import { MONTH_NAMES } from '@/lib/format';
-import { track } from '@/lib/analytics';
+import { FORM_ACTION, track } from '@/lib/analytics';
 import { PremiumField } from './HouseholdWizard';
 import CountyPicker from './CountyPicker';
 
@@ -457,6 +457,7 @@ export default function ChangeWizard({ household, onApply, onBack }: ChangeWizar
 
         {step === 2 && eventType && (
           <form
+            action={FORM_ACTION}
             onSubmit={(e) => {
               e.preventDefault();
               if (canApply()) run();
