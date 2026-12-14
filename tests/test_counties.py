@@ -7,7 +7,8 @@ import pytest
 
 pytest.importorskip("policyengine_us")
 
-from crossroads import service  # noqa: E402
+from crossroads import compare, service  # noqa: E402
+from crossroads.config import YEAR  # noqa: E402
 from crossroads.config import ALL_STATES  # noqa: E402
 from crossroads.counties import counties_by_state  # noqa: E402
 from crossroads.simulation import simulation  # noqa: E402
@@ -63,6 +64,27 @@ def test_move_takes_the_new_county_and_drops_the_old_zip():
     moved = event.apply(service.create_household_from_request(
         {**HOUSEHOLD, "county": "LOS_ANGELES_COUNTY_CA", "zipCode": "90001"}))
     assert (moved.state, moved.county, moved.zip_code) == ("TX", "HARRIS_COUNTY_TX", None)
+
+
+def test_move_within_a_state_changes_the_county():
+    # Los Angeles County (rating area 16) to San Francisco (rating area 4):
+    # same state, so taxes and benefits rules stay; premiums change.
+    household = service.create_household_from_request(
+        {**HOUSEHOLD, "age": 50, "income": 150_000, "county": "LOS_ANGELES_COUNTY_CA"})
+    event = service.create_event_from_request(
+        "moving_states", {"newState": "CA", "newCounty": "SAN_FRANCISCO_COUNTY_CA"}, household)
+    result = compare(household, event)
+    assert result.before_situation["households"]["household"]["county"] == {YEAR: "LOS_ANGELES_COUNTY_CA"}
+    assert result.after_situation["households"]["household"]["county"] == {YEAR: "SAN_FRANCISCO_COUNTY_CA"}
+    assert result.after["healthPremiums"]["marketplacePremiums"] > result.before["healthPremiums"]["marketplacePremiums"]
+
+
+def test_move_to_the_same_county_is_refused():
+    household = service.create_household_from_request({**HOUSEHOLD, "county": "LOS_ANGELES_COUNTY_CA"})
+    event = service.create_event_from_request(
+        "moving_states", {"newState": "CA", "newCounty": "LOS_ANGELES_COUNTY_CA"}, household)
+    with pytest.raises(ValueError, match="same as the current one"):
+        compare(household, event)
 
 
 def test_move_to_a_county_in_another_state_is_refused():

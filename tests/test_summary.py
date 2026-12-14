@@ -84,7 +84,9 @@ def test_coverage_label_precedence():
     assert coverage_label(False, False, False, True, False, False) == "basic_health_program"
     assert coverage_label(False, False, False, False, True, True) == "marketplace"
     assert coverage_label(False, False, False, False, False, True) == "medicare"
-    assert coverage_label(False, False, False, False, False, False) == "other"
+    assert coverage_label(False, False, False, False, False, False) == "none"
+    assert coverage_label(False, False, False, False, False, False, below_poverty_line=True) == "coverage_gap"
+    assert coverage_label(False, False, False, False, False, False, True, True) == "medicaid_work_requirement"
 
 
 def test_read_curve_with_waiting_week():

@@ -1,10 +1,10 @@
-"""Life event for moving to a new state."""
+"""Life event for moving: to another state, or to another county in the same state."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from crossroads.household import Household
+from crossroads.household import Household, county_code
 
 from .base import LifeEvent
 
@@ -22,10 +22,11 @@ VALID_STATE_CODES = {
 @dataclass
 class Move(LifeEvent):
     """
-    Life event representing moving to a new state.
+    Life event representing a move.
 
-    This changes the household's state, which affects state-specific
-    taxes and benefits.
+    The household moves to another state, or to another county in the same
+    state. The state sets state taxes and benefits; the county (and, in Los
+    Angeles County, the ZIP code) sets marketplace premiums.
     """
 
     new_state: str
@@ -40,10 +41,10 @@ class Move(LifeEvent):
 
     @property
     def description(self) -> str:
-        return f"Moving to {self.new_state}"
+        return f"Moving to {self.new_county or self.new_state}"
 
     def apply(self, household: Household) -> Household:
-        """Move the household to a new state."""
+        """Move the household to the new state, county and ZIP code."""
         new_household = household.copy()
         new_household.state = self.new_state
         new_household.county = self.new_county
@@ -55,6 +56,12 @@ class Move(LifeEvent):
         errors = []
         if self.new_state not in VALID_STATE_CODES:
             errors.append(f"Invalid state code: {self.new_state}")
-        if self.new_state == household.state:
-            errors.append("New state is the same as current state")
+        if self._place(self.new_state, self.new_county, self.new_zip_code) == self._place(
+            household.state, household.county, household.zip_code
+        ):
+            errors.append("New location is the same as the current one")
         return errors
+
+    @staticmethod
+    def _place(state: str, county: str | None, zip_code: str | None) -> tuple:
+        return (state, county_code(county, state) if county else None, zip_code or None)

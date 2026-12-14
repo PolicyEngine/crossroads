@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import Header from "@/components/Header";
+import { TOOL_NAME } from "@/lib/analytics";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -11,14 +12,13 @@ const inter = Inter({
 });
 
 const GA_ID = "G-2YHG89FY0N";
-const TOOL_NAME = "crossroads";
 
 const SITE_URL = "https://crossroads.policyengine.org";
 
 export const metadata: Metadata = {
   title: "Crossroads | PolicyEngine - See How Life Events Affect Your Taxes & Benefits",
   description:
-    "Use Crossroads by PolicyEngine to simulate how major life events like having a baby, getting married, moving states, or changing income affect your taxes, benefits, and net income.",
+    "Use Crossroads by PolicyEngine to simulate how major life events like having a baby, getting married, moving, or changing income affect your taxes, benefits, and net income.",
   keywords: [
     "tax calculator",
     "benefits calculator",
@@ -119,7 +119,12 @@ export default function RootLayout({
             window.dataLayer = window.dataLayer || [];
             function gtag(){dataLayer.push(arguments);}
             gtag('js', new Date());
-            gtag('config', '${GA_ID}', { tool_name: '${TOOL_NAME}' });
+            // The address holds the household (state, incomes, ages) so it can
+            // be shared; analytics gets the page without it.
+            gtag('config', '${GA_ID}', {
+              tool_name: '${TOOL_NAME}',
+              page_location: window.location.origin + window.location.pathname
+            });
           `}
         </Script>
         <Script id="engagement-tracking" strategy="afterInteractive">

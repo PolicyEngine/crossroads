@@ -35,14 +35,14 @@ TAX_ROWS = [
     ("self_employment_tax", "Self-employment tax", "tax", 2),
 ]
 CREDIT_ROWS = [
-    ("eitc", "Earned income tax credit", "credit", 1),
-    ("ctc", "Child tax credit", "credit", 1),
+    ("eitc", "Earned Income Tax Credit", "credit", 1),
+    ("ctc", "Child Tax Credit", "credit", 1),
     ("cdcc", "Child and dependent care credit", "credit", 2),
     ("savers_credit", "Saver's credit", "credit", 2),
     ("american_opportunity_credit", "American opportunity credit", "credit", 2),
     ("lifetime_learning_credit", "Lifetime learning credit", "credit", 2),
-    ("state_eitc", "State earned income tax credit", "state_credit", 1),
-    ("state_ctc", "State child tax credit", "state_credit", 1),
+    ("state_eitc", "State Earned Income Tax Credit", "state_credit", 1),
+    ("state_ctc", "State Child Tax Credit", "state_credit", 1),
 ]
 # Residuals so each category sums to policyengine-us's household total.
 RESIDUAL_ROWS = [
@@ -50,9 +50,13 @@ RESIDUAL_ROWS = [
     ("other_benefits", "Other benefits", "benefit", 2),
     ("other_taxes", "Other taxes", "tax", 2),
 ]
-# Marketplace premiums minus the premium tax credit and state premium help.
+# Marketplace premiums minus the premium tax credit and state premium help,
+# and the employee's share of employer plan premiums.
 HEALTH_ROWS = [
-    ("health_premiums", "Health premiums (after credits)", "health", 1),
+    ("marketplace_premiums", "Marketplace premiums (after credits)", "health", 1),
+    ("employer_premiums", "Employer plan premiums", "health", 1),
+    ("cobra_premiums", "COBRA premiums", "health", 1),
+    ("chip_premiums", "CHIP premiums and enrollment fees", "health", 1),
 ]
 
 ROWS = INCOME_ROWS + BENEFIT_ROWS + TAX_ROWS + CREDIT_ROWS + RESIDUAL_ROWS + HEALTH_ROWS

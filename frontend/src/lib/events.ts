@@ -12,7 +12,8 @@ export interface AvailableEvent extends LifeEvent {
 
 // Events that make sense for this household. Marriage is hidden for married
 // filers, divorce for single filers, losing employer coverage when nobody
-// has it, and losing employment when nobody has earnings. Losing employment
+// has it, losing employment when nobody has earnings, becoming pregnant when
+// someone already is and no longer pregnant when no one is. Losing employment
 // is shown but unavailable for tax years before the model has every state's
 // unemployment insurance rules.
 export function getAvailableEvents(h: Household): AvailableEvent[] {
@@ -23,6 +24,8 @@ export function getAvailableEvents(h: Household): AvailableEvent[] {
     if (e.type === 'divorce') return married;
     if (e.type === 'losing_esi') return h.hasESI || (married && h.spouseHasESI);
     if (e.type === 'losing_employment') return earners;
+    if (e.type === 'pregnancy') return !h.pregnant;
+    if (e.type === 'ending_pregnancy') return !!h.pregnant;
     return true;
   }).map((e) => {
     if (e.type === 'losing_employment' && !UI_YEARS.includes(h.year)) {

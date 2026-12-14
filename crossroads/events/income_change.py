@@ -7,7 +7,7 @@ from typing import Optional
 
 from crossroads.household import Household
 
-from .base import LifeEvent
+from .base import LifeEvent, apply_from_month
 
 
 @dataclass
@@ -15,11 +15,14 @@ class IncomeChange(LifeEvent):
     """New annual employment income for the head, the spouse or both.
 
     An income change only: employment, health coverage and everything else
-    stay the same. Losing a job is LosingEmployment.
+    stay the same. Losing a job is LosingEmployment; a new job is NewJob.
+    The new pay starts in start_month (1, January: the whole year); the
+    months before keep the old pay (see apply_from_month).
     """
 
     new_head_income: Optional[float] = None
     new_spouse_income: Optional[float] = None
+    start_month: int = 1
 
     @property
     def name(self) -> str:
@@ -43,8 +46,13 @@ class IncomeChange(LifeEvent):
                 member.employment_income = float(self.new_spouse_income)
         return new_household
 
+    def apply_to_year(self, household: Household) -> Household:
+        return apply_from_month(household, self.start_month, self.apply)
+
     def validate(self, household: Household) -> list[str]:
         errors = []
+        if not 1 <= self.start_month <= 12:
+            errors.append("The start month must be 1 to 12")
         if self.new_head_income is not None and self.new_head_income < 0:
             errors.append("Head income cannot be negative")
         if self.new_spouse_income is not None and self.new_spouse_income < 0:

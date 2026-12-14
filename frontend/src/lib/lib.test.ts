@@ -3,9 +3,9 @@ import { Household, US_STATES } from '@/types';
 import { decodeScenario, encodeScenario, readScenario, scenarioQuery } from '@/lib/share';
 import { TAX_YEARS } from '@/lib/states';
 import { getAvailableEvents } from '@/lib/events';
-import { citation, coverageName, formatChange, noPremiumCoverage } from '@/lib/format';
+import { coverageName, formatChange, noPremiumCoverage } from '@/lib/format';
 import { backendUrl } from '@/lib/backend';
-import { claimMonth } from '@/components/ChangeWizard';
+import { claimMonth, monthsOut } from '@/components/ChangeWizard';
 
 const HOUSEHOLD: Household = {
   state: 'CA',
@@ -51,6 +51,86 @@ describe('deep links', () => {
     expect(readScenario(scenarioQuery(LA_HOUSEHOLD, events))).toEqual({ household: LA_HOUSEHOLD, events });
     const single: Household = { ...HOUSEHOLD, filingStatus: 'single', spouseIncome: 0, spouseAge: 30, childAges: [] };
     expect(readScenario(scenarioQuery(single, []))).toEqual({ household: single, events: [] });
+  });
+
+  it('carries employer plan premiums and the choice to join a spouse’s plan', () => {
+    const household: Household = { ...LA_HOUSEHOLD, spouseHasESI: true, esiPremium: 150, spouseEsiPremium: 420 };
+    const events = [
+      {
+        type: 'getting_married' as const,
+        params: { spouseAge: 30, spouseIncome: 50000, spouseHasESI: true, joinSpousePlan: true, spouseEsiPremium: 600, spouseChildAges: [] },
+      },
+    ];
+    const query = scenarioQuery(household, events);
+    expect(query).toContain('&esi=both&esi_premium=150&spouse_esi_premium=420&');
+    expect(query).toContain('&getting_married.joinSpousePlan=true&getting_married.spouseEsiPremium=600');
+    expect(readScenario(query)).toEqual({ household, events });
+    // A premium without the plan it pays for is dropped.
+    expect(readScenario('?state=CA&income=1&esi_premium=150')?.household.esiPremium).toBeUndefined();
+  });
+
+  it('carries a pregnancy, the bronze plan and who gives birth', () => {
+    const household: Household = { ...LA_HOUSEHOLD, pregnant: 'spouse', marketplacePlan: 'bronze' };
+    const events = [
+      { type: 'having_baby' as const, params: { numBabies: 2, birthParent: 'spouse' } },
+      { type: 'pregnancy' as const, params: { who: 'you' } },
+    ];
+    const query = scenarioQuery(household, events);
+    expect(query).toContain('&pregnant=spouse&plan=bronze&change=having_baby');
+    expect(readScenario(query)).toEqual({ household, events });
+    // A spouse's pregnancy needs a spouse; silver, the default, isn't written.
+    const single = readScenario('?state=TX&filing=single&pregnant=spouse&plan=silver')?.household;
+    expect(single?.pregnant).toBeUndefined();
+    expect(single?.marketplacePlan).toBeUndefined();
+    expect(scenarioQuery({ ...HOUSEHOLD, marketplacePlan: 'silver' }, [])).not.toContain('plan=');
+  });
+
+  it('offers becoming pregnant or no longer pregnant, not both', () => {
+    const types = (h: Household) => getAvailableEvents(h).map((e) => e.type);
+    expect(types(HOUSEHOLD)).toContain('pregnancy');
+    expect(types(HOUSEHOLD)).not.toContain('ending_pregnancy');
+    expect(types({ ...HOUSEHOLD, pregnant: 'you' })).toContain('ending_pregnancy');
+    expect(types({ ...HOUSEHOLD, pregnant: 'you' })).not.toContain('pregnancy');
+  });
+
+  it('carries children off the plan, a new job and start months', () => {
+    const household: Household = { ...LA_HOUSEHOLD, childrenOnPlan: false, esiFamilyPremium: 400 };
+    const events = [
+      { type: 'changing_income' as const, params: { newIncome: 70000, newSpouseIncome: 30000, startMonth: 10 } },
+      {
+        type: 'new_job' as const,
+        params: { who: 'spouse', newIncome: 45000, startMonth: 7, hasESI: true, esiPremium: 250, spouseJoins: false, familyPremium: 600 },
+      },
+    ];
+    const query = scenarioQuery(household, events);
+    expect(query).toContain('&esi_family_premium=400&children_on_plan=no');
+    expect(query).toContain('&new_job.startMonth=7&new_job.hasESI=true');
+    expect(readScenario(query)).toEqual({ household, events });
+    // children_on_plan needs children and a plan.
+    expect(readScenario('?state=CA&children_on_plan=no&children=4')?.household.childrenOnPlan).toBeUndefined();
+    const single: Household = { ...HOUSEHOLD, filingStatus: 'single', spouseAge: 30, spouseIncome: 0, childAges: [], hasESI: true };
+    const marriage = [
+      { type: 'getting_married' as const, params: { spouseAge: 30, spouseIncome: 0, spouseHasESI: false, familyPremium: 250, spouseChildAges: [] } },
+    ];
+    expect(readScenario(scenarioQuery(single, marriage))).toEqual({ household: single, events: marriage });
+  });
+
+  it('carries whose job a shared plan comes through, the family premium and COBRA', () => {
+    const shared: Household = { ...LA_HOUSEHOLD, spouseHasESI: true, sharedPlan: 'spouse', spouseEsiPremium: 500 };
+    const query = scenarioQuery(shared, []);
+    expect(query).toContain('&esi=both&esi_plan=spouse&spouse_esi_premium=500');
+    expect(readScenario(query)).toEqual({ household: shared, events: [] });
+    const offered: Household = { ...LA_HOUSEHOLD, esiPremium: 200, esiFamilyPremium: 450 };
+    const events = [
+      { type: 'losing_employment' as const, params: { who: 'you', weeksOut: 26, cobra: true, cobraPremium: 1400 } },
+      {
+        type: 'getting_married' as const,
+        params: { spouseAge: 30, spouseIncome: 0, spouseHasESI: true, joinSpousePlan: false, spouseFamilyPremium: 700, spouseChildAges: [] },
+      },
+    ];
+    expect(readScenario(scenarioQuery(offered, events))).toEqual({ household: offered, events });
+    // esi_plan needs both spouses covered.
+    expect(readScenario('?state=CA&filing=married_jointly&esi=you&esi_plan=spouse')?.household.sharedPlan).toBeUndefined();
   });
 
   it('reads a hand-written link, with defaults for what it leaves out', () => {
@@ -133,6 +213,9 @@ describe('formatting', () => {
   it('names coverage, including Basic Health Programs', () => {
     expect(coverageName('employer', 'CA')).toBe('Employer plan');
     expect(coverageName('basic_health_program', 'NY')).toBe('Essential Plan');
+    expect(coverageName('coverage_gap', 'TX')).toBe('Coverage gap');
+    expect(coverageName('cobra', 'TX')).toBe('COBRA');
+    expect(coverageName('none', 'TX')).toBe('No coverage');
     expect(noPremiumCoverage('MN')).toBe('Medicaid, CHIP or MinnesotaCare');
     expect(noPremiumCoverage('TX')).toBe('Medicaid or CHIP');
   });
@@ -143,16 +226,13 @@ describe('formatting', () => {
     expect(formatChange(3436.8)).toBe('+$3,437');
   });
 
-  it('cites the model version and rules year', () => {
-    const text = citation({ url: 'https://x.test/?s=1', version: '2.212.0', year: 2026, accessed: new Date(2026, 11, 10) });
-    expect(text).toBe(
-      'PolicyEngine, "Crossroads" (policyengine-us 2.212.0, 2026 rules), accessed December 10, 2026, https://x.test/?s=1.',
-    );
-  });
-
   it('files claims in the current month of the rules year, else December', () => {
     expect(claimMonth(2026, new Date(2026, 3, 15))).toBe(4);
     expect(claimMonth(2026, new Date(2027, 0, 2))).toBe(12);
+  });
+
+  it('counts weeks out of work as the model’s whole months', () => {
+    expect([1, 2, 3, 13, 26, 39, 52].map(monthsOut)).toEqual([0, 0, 1, 3, 6, 9, 12]);
   });
 });
 

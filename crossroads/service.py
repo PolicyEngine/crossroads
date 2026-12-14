@@ -16,6 +16,7 @@ from .counties import is_county_in_state
 from .events import (
     ChildAgingOut,
     Divorce,
+    EndingPregnancy,
     ESILossType,
     IncomeChange,
     LosingEmployment,
@@ -24,6 +25,7 @@ from .events import (
     MedicareTransition,
     Move,
     NewChild,
+    NewJob,
     Pregnancy,
     Retirement,
     Unemployment,
@@ -33,10 +35,11 @@ from .household import Household, Person, county_code
 from .metadata import IN_NET_CATEGORIES, ROWS
 
 # Bump when the response shape changes, so cached responses aren't reused.
-RESPONSE_VERSION = 3
+RESPONSE_VERSION = 6
 
 MAX_CHILDREN = 10
 MAX_INCOME = 10_000_000
+MAX_MONTHLY_PREMIUM = 10_000
 MAX_EVENTS = 5
 
 
@@ -46,6 +49,16 @@ def _number(data: dict, key: str, default: float, low: float, high: float) -> fl
     if not low <= value <= high:
         raise ValueError(f"{key} must be between {low:,.0f} and {high:,.0f}")
     return value
+
+
+def _annual_premium(data: dict, key: str) -> float:
+    """A monthly employer plan premium from the request, as a year's worth."""
+    return 12 * _number(data, key, 0, 0, MAX_MONTHLY_PREMIUM)
+
+
+def _optional_annual_premium(data: dict, key: str) -> float | None:
+    """A monthly premium that may be left out, as a year's worth."""
+    return None if data.get(key) in (None, "") else _annual_premium(data, key)
 
 
 def create_household_from_request(data: dict) -> Household:
@@ -62,6 +75,7 @@ def create_household_from_request(data: dict) -> Household:
         employment_income=_number(data, "income", 0, 0, MAX_INCOME),
         is_tax_unit_head=True,
         has_esi=bool(data.get("hasESI", False)),
+        esi_premium=_annual_premium(data, "esiPremium"),
     )
     members = [head]
     if data.get("filingStatus", "single") in ("married_jointly", "married_separately"):
@@ -70,18 +84,42 @@ def create_household_from_request(data: dict) -> Household:
             employment_income=_number(data, "spouseIncome", 0, 0, MAX_INCOME),
             is_tax_unit_spouse=True,
             has_esi=bool(data.get("spouseHasESI", False)),
+            esi_premium=_annual_premium(data, "spouseEsiPremium"),
         ))
+    # Both covered by one plan: whose job it comes through.
+    shared = data.get("sharedPlan")
+    if shared is not None:
+        spouse = members[1] if len(members) > 1 else None
+        if shared not in ("you", "spouse") or not (spouse and head.has_esi and spouse.has_esi):
+            raise ValueError("sharedPlan needs both spouses on an employer plan, through 'you' or 'spouse'")
+        dependent = spouse if shared == "you" else head
+        dependent.esi_holder = False
+    for member, key in zip(members, ("esiFamilyPremium", "spouseEsiFamilyPremium")):
+        if member.holds_esi:
+            member.esi_family_premium = _optional_annual_premium(data, key)
     child_ages = list(data.get("childAges") or [])
+    children_on_plan = bool(data.get("childrenOnPlan", True))
     if len(child_ages) > MAX_CHILDREN:
         raise ValueError(f"At most {MAX_CHILDREN} children")
-    # Children are on an adult's employer plan when one has employer coverage.
-    family_esi = any(m.has_esi for m in members)
+    # Children are on an adult's employer plan when one has employer
+    # coverage, unless the household says they aren't.
+    family_esi = children_on_plan and any(m.has_esi for m in members)
     for age in child_ages:
         age = int(age)
         if not 0 <= age <= 25:
             raise ValueError("Child ages must be between 0 and 25")
         members.append(Person(age=age, has_esi=family_esi))
-    return Household(state=state, members=members, year=year, county=county, zip_code=zip_code)
+    plan = str(data.get("marketplacePlan") or "silver")
+    if plan not in ("silver", "bronze"):
+        raise ValueError("marketplacePlan must be 'silver' or 'bronze'")
+    household = Household(state=state, members=members, year=year, county=county, zip_code=zip_code,
+                          children_on_plan=children_on_plan, marketplace_plan=plan)
+    pregnant = data.get("pregnant")
+    if pregnant:
+        if pregnant not in ("you", "spouse"):
+            raise ValueError("pregnant must be 'you' or 'spouse'")
+        household.members[_member_index(household, pregnant)].is_pregnant = True
+    return household
 
 
 def _years_text() -> str:
@@ -114,6 +152,11 @@ def _member_index(household: Household, who: str) -> int:
     raise ValueError("The household has no spouse" if who == "spouse" else "The household has no head")
 
 
+def _start_month(params: dict) -> int:
+    """The month a change starts, 1 (January, the whole year) to 12."""
+    return int(_number(params, "startMonth", 1, 1, 12))
+
+
 def _optional_float(params: dict, key: str) -> float | None:
     value = params.get(key)
     return None if value is None else float(value)
@@ -124,7 +167,16 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     against the household as it stands when the event happens."""
     params = params or {}
     if event_type == "having_baby":
-        return NewChild(count=int(params.get("numBabies", 1)))
+        # The birth parent: given, or whoever in the household is pregnant.
+        who = params.get("birthParent")
+        if who:
+            birth_parent = _member_index(household, str(who))
+        else:
+            birth_parent = next(
+                (i for i, m in enumerate(household.members) if m.is_pregnant and m in household.adults),
+                None,
+            )
+        return NewChild(count=int(params.get("numBabies", 1)), birth_parent=birth_parent)
     if event_type == "moving_states":
         new_state = str(params.get("newState", "TX")).upper()
         if new_state not in STATE_NAMES:
@@ -139,11 +191,29 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             spouse_children=[Person(age=int(a), has_esi=spouse_esi)
                              for a in params.get("spouseChildAges", [])],
             spouse_has_esi=spouse_esi,
+            spouse_esi_premium=_annual_premium(params, "spouseEsiPremium") if spouse_esi else 0.0,
+            join_spouse_plan=spouse_esi and bool(params.get("joinSpousePlan", False)),
+            spouse_esi_family_premium=(
+                _optional_annual_premium(params, "spouseFamilyPremium") if spouse_esi else None
+            ),
+            family_premium=_optional_annual_premium(params, "familyPremium"),
         )
     if event_type == "changing_income":
         return IncomeChange(
             new_head_income=_optional_float(params, "newIncome"),
             new_spouse_income=_optional_float(params, "newSpouseIncome"),
+            start_month=_start_month(params),
+        )
+    if event_type == "new_job":
+        has_esi = bool(params.get("hasESI", False))
+        return NewJob(
+            member_index=_member_index(household, str(params.get("who", "you"))),
+            new_employment_income=_number(params, "newIncome", 0, 0, MAX_INCOME),
+            start_month=_start_month(params),
+            has_esi=has_esi,
+            esi_premium=_annual_premium(params, "esiPremium") if has_esi else 0.0,
+            spouse_joins=bool(params.get("spouseJoins", True)),
+            family_premium=_optional_annual_premium(params, "familyPremium") if has_esi else None,
         )
     if event_type == "losing_employment":
         quarters = params.get("quarterlyWages")
@@ -158,6 +228,8 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             # model reads hours worked in a claimed week any more.
             part_time_weekly_earnings=float(params.get("partTimeWeeklyEarnings", 0)),
             claim_month=int(params.get("claimMonth", 12)),
+            cobra=bool(params.get("cobra", False)),
+            cobra_premium=_annual_premium(params, "cobraPremium"),
         )
     if event_type == "losing_esi":
         has_spouse = any(m.is_tax_unit_spouse for m in household.members)
@@ -172,7 +244,14 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     if event_type == "retiring":
         return Retirement()
     if event_type == "pregnancy":
-        return Pregnancy()
+        return Pregnancy(member_index=_member_index(household, str(params.get("who", "you"))))
+    if event_type == "ending_pregnancy":
+        who = params.get("who")
+        if who:
+            index = _member_index(household, str(who))
+        else:
+            index = next((i for i, m in enumerate(household.members) if m.is_pregnant), 0)
+        return EndingPregnancy(member_index=index)
     if event_type == "unemployment":
         return Unemployment(unemployment_compensation=float(params.get("unemploymentBenefits", 15000)))
     if event_type == "medicare_transition":
@@ -197,7 +276,7 @@ def _events_from_request(data: dict, household: Household) -> list[LifeEvent]:
             prefix = f"Change {i + 1} ({event.name}): " if len(raw) > 1 else ""
             raise ValueError(prefix + "; ".join(errors))
         events.append(event)
-        current = event.apply(current)
+        current = event.apply_to_year(current)
     return events
 
 

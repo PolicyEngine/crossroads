@@ -43,6 +43,39 @@ function formatCurrency(value: number): string {
   }).format(value);
 }
 
+// PolicyEngine colors from globals.css: teal for the data, grays for the
+// reference lines, as in the unemployment insurance chart.
+const SERIES = 'var(--pe-primary-500)';
+const CURRENT = 'var(--pe-gray-500)';
+const CURRENT_LABEL = 'var(--pe-gray-700)';
+const THRESHOLD = 'var(--pe-gray-700)';
+const PARITY = 'var(--pe-gray-300)';
+const GRID = '#f0f0f0';
+const AXIS = 'var(--pe-border-light)';
+const TICK = 'var(--pe-gray-500)';
+
+function Swatch({ color, dashed = false }: { color: string; dashed?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block w-4"
+      style={{ borderTop: `2px ${dashed ? 'dashed' : 'solid'} ${color}` }}
+    />
+  );
+}
+
+// Round tick values from lo to hi in about `count` steps of 1, 2, 2.5 or 5
+// times a power of ten.
+function roundTicks(lo: number, hi: number, count = 6): number[] {
+  const raw = (hi - lo) / count || 1;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? raw;
+  const ticks: number[] = [];
+  for (let v = Math.floor(lo / step) * step; v <= hi + step * 1e-9; v += step) ticks.push(v);
+  if (ticks[ticks.length - 1] < hi) ticks.push(ticks[ticks.length - 1] + step);
+  return ticks;
+}
+
 function formatAxis(value: number): string {
   if (value >= 1000) {
     return `$${(value / 1000).toFixed(0)}k`;
@@ -67,12 +100,6 @@ function CustomTooltip({ active, payload, label }: {
 
   const data = payload[0]?.payload;
   if (!data) return null;
-
-  const marginalRateColor = data.marginalRate > 100
-    ? 'text-red-600'
-    : data.marginalRate > 50
-    ? 'text-amber-600'
-    : 'text-green-600';
 
   return (
     <div className="bg-white border border-gray-200 rounded-lg shadow-lg p-4 max-w-xs">
@@ -99,7 +126,7 @@ function CustomTooltip({ active, payload, label }: {
         <div className="border-t border-gray-100 pt-1.5 mt-1.5">
           <div className="flex justify-between gap-4">
             <span className="text-gray-500">Marginal rate:</span>
-            <span className={`font-semibold ${marginalRateColor}`}>
+            <span className="font-semibold text-gray-900">
               {data.marginalRate.toFixed(0)}%
               {data.marginalRate > 100 && ' (above 100%)'}
             </span>
@@ -169,6 +196,14 @@ export default function CliffChart({ household }: CliffChartProps) {
 
     fetchCliffData();
   }, [household]);
+
+  // A numeric x-axis, so the current-earnings marker and the net = earnings
+  // line can sit between sampled points.
+  const incomes = data.map((d) => d.income);
+  const xTicks = data.length ? roundTicks(Math.min(...incomes), Math.max(...incomes)) : [];
+  const xDomain: [number, number] = xTicks.length ? [xTicks[0], xTicks[xTicks.length - 1]] : [0, 1];
+  const rates = data.map((d) => d.marginalRate);
+  const rateTicks = data.length ? roundTicks(Math.min(0, ...rates), Math.max(100, ...rates)) : [0, 50, 100];
 
   // Find cliff points (marginal rate > 100%)
   const cliffPoints = data.filter(d => d.marginalRate > 100);
@@ -303,48 +338,47 @@ export default function CliffChart({ household }: CliffChartProps) {
       <div className="h-72">
         <ResponsiveContainer width="100%" height="100%">
           {viewMode === 'netIncome' ? (
-            <ComposedChart data={data} margin={{ top: 10, right: 10, left: 10, bottom: 10 }}>
+            <ComposedChart data={data} margin={{ top: 24, right: 10, left: 10, bottom: 10 }}>
               <defs>
                 <linearGradient id="netIncomeGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#0EA5E9" stopOpacity={0.2} />
-                  <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0} />
+                  <stop offset="5%" stopColor={SERIES} stopOpacity={0.2} />
+                  <stop offset="95%" stopColor={SERIES} stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
               <XAxis
                 dataKey="income"
+                type="number"
+                domain={xDomain}
+                ticks={xTicks}
                 tickFormatter={formatAxis}
-                tick={{ fontSize: 11, fill: '#6b7280' }}
-                axisLine={{ stroke: '#e5e7eb' }}
+                tick={{ fontSize: 11, fill: TICK }}
+                tickLine={{ stroke: AXIS }}
+                axisLine={{ stroke: AXIS }}
               />
               <YAxis
                 tickFormatter={formatAxis}
-                tick={{ fontSize: 11, fill: '#6b7280' }}
-                axisLine={{ stroke: '#e5e7eb' }}
+                tick={{ fontSize: 11, fill: TICK }}
+                tickLine={{ stroke: AXIS }}
+                axisLine={{ stroke: AXIS }}
                 width={60}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <Tooltip content={<CustomTooltip />} cursor={{ stroke: PARITY }} />
               <Area
                 type="monotone"
                 dataKey="netIncome"
-                stroke="#0EA5E9"
+                stroke={SERIES}
                 fill="url(#netIncomeGradient)"
                 strokeWidth={2}
+                isAnimationActive={false}
               />
               {/* Current income marker */}
               {currentIncome > 0 && (
                 <ReferenceLine
                   x={currentIncome}
-                  stroke="#319795"
-                  strokeDasharray="5 5"
-                  strokeWidth={2}
-                  label={{
-                    value: 'Current',
-                    position: 'top',
-                    fill: '#319795',
-                    fontSize: 11,
-                    fontWeight: 500,
-                  }}
+                  stroke={CURRENT}
+                  strokeDasharray="4 4"
+                  label={{ value: 'Current', position: 'top', fill: CURRENT_LABEL, fontSize: 11 }}
                 />
               )}
               {/* 45-degree reference line (where net = gross) */}
@@ -353,62 +387,62 @@ export default function CliffChart({ household }: CliffChartProps) {
                   { x: data[0]?.income || 0, y: data[0]?.income || 0 },
                   { x: data[data.length - 1]?.income || 0, y: data[data.length - 1]?.income || 0 },
                 ]}
-                stroke="#d1d5db"
+                stroke={PARITY}
                 strokeDasharray="3 3"
+                ifOverflow="hidden"
               />
             </ComposedChart>
           ) : (
-            <ComposedChart data={data} margin={{ top: 10, right: 10, left: 10, bottom: 10 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+            <ComposedChart data={data} margin={{ top: 24, right: 10, left: 10, bottom: 10 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
               <XAxis
                 dataKey="income"
+                type="number"
+                domain={xDomain}
+                ticks={xTicks}
                 tickFormatter={formatAxis}
-                tick={{ fontSize: 11, fill: '#6b7280' }}
-                axisLine={{ stroke: '#e5e7eb' }}
+                tick={{ fontSize: 11, fill: TICK }}
+                tickLine={{ stroke: AXIS }}
+                axisLine={{ stroke: AXIS }}
               />
               <YAxis
                 tickFormatter={(v) => `${v}%`}
-                tick={{ fontSize: 11, fill: '#6b7280' }}
-                axisLine={{ stroke: '#e5e7eb' }}
+                tick={{ fontSize: 11, fill: TICK }}
+                tickLine={{ stroke: AXIS }}
+                axisLine={{ stroke: AXIS }}
                 width={50}
-                domain={[0, (dataMax: number) => Math.max(100, Math.ceil(dataMax / 20) * 20)]}
+                domain={[rateTicks[0], rateTicks[rateTicks.length - 1]]}
+                ticks={rateTicks}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <Tooltip content={<CustomTooltip />} cursor={{ stroke: PARITY }} />
               {/* 100% reference line */}
               <ReferenceLine
                 y={100}
-                stroke="#ef4444"
-                strokeDasharray="5 5"
+                stroke={THRESHOLD}
                 strokeWidth={1}
                 label={{
-                  value: '100% (cliff)',
-                  position: 'right',
-                  fill: '#ef4444',
-                  fontSize: 10,
+                  value: '100%',
+                  position: 'insideTopLeft',
+                  fill: THRESHOLD,
+                  fontSize: 11,
                 }}
               />
               <Line
                 type="stepAfter"
                 dataKey="marginalRate"
-                stroke="#0EA5E9"
+                stroke={SERIES}
                 strokeWidth={2}
                 dot={false}
-                activeDot={{ r: 4, fill: '#0EA5E9' }}
+                activeDot={{ r: 4, fill: SERIES }}
+                isAnimationActive={false}
               />
               {/* Current income marker */}
               {currentIncome > 0 && (
                 <ReferenceLine
                   x={currentIncome}
-                  stroke="#319795"
-                  strokeDasharray="5 5"
-                  strokeWidth={2}
-                  label={{
-                    value: 'Current',
-                    position: 'top',
-                    fill: '#319795',
-                    fontSize: 11,
-                    fontWeight: 500,
-                  }}
+                  stroke={CURRENT}
+                  strokeDasharray="4 4"
+                  label={{ value: 'Current', position: 'top', fill: CURRENT_LABEL, fontSize: 11 }}
                 />
               )}
             </ComposedChart>
@@ -417,19 +451,24 @@ export default function CliffChart({ household }: CliffChartProps) {
       </div>
 
       {/* Legend */}
-      <div className="mt-4 flex flex-wrap gap-4 text-xs text-gray-500">
+      <div className="mt-4 flex flex-wrap gap-4 text-xs text-gray-600">
         <div className="flex items-center gap-1.5">
-          <div className="w-3 h-0.5 bg-sky-500 rounded" />
-          <span>{viewMode === 'netIncome' ? 'Net income' : 'Marginal rate'}</span>
+          <Swatch color={SERIES} />
+          <span>{viewMode === 'netIncome' ? 'Net income after health premiums' : 'Marginal rate'}</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <div className="w-3 h-0.5 bg-teal-500 rounded" style={{ borderStyle: 'dashed' }} />
-          <span>Your current income</span>
+          <Swatch color={CURRENT} dashed />
+          <span>Your current earnings</span>
         </div>
-        {viewMode === 'marginalRate' && (
+        {viewMode === 'netIncome' ? (
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-0.5 bg-red-400 rounded" style={{ borderStyle: 'dashed' }} />
-            <span>100% = benefit cliff</span>
+            <Swatch color={PARITY} dashed />
+            <span>Net income equal to earnings</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <Swatch color={THRESHOLD} />
+            <span>100%: earning more lowers net income</span>
           </div>
         )}
       </div>

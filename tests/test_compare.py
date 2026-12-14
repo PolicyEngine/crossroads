@@ -5,6 +5,7 @@ import json
 import pytest
 
 from crossroads import Household, Person, compare
+from crossroads.compare import compare_multiple
 from crossroads.config import YEAR
 from crossroads.events import (
     ChildAgingOut,
@@ -260,7 +261,64 @@ class TestValidationErrors:
         with pytest.raises(ValueError, match="Invalid member index"):
             compare(single_adult_household, JobChange(member_index=5))
 
-    def test_move_same_state_raises(self, single_adult_household):
-        """Moving to the same state should raise ValueError."""
-        with pytest.raises(ValueError, match="same as current"):
+    def test_move_to_the_same_place_raises(self, single_adult_household):
+        """Moving to the same state and county should raise ValueError."""
+        with pytest.raises(ValueError, match="same as the current one"):
             compare(single_adult_household, Move(new_state="CA"))
+
+
+def _md_single_marketplace():
+    return Household(state="MD", county="BALTIMORE_COUNTY_MD",
+                     members=[Person(age=27, employment_income=60_000)])
+
+
+def _marriage(join, premium=0.0):
+    return Marriage(spouse_age=30, spouse_employment_income=50_000, spouse_has_esi=True,
+                    spouse_esi_premium=premium, join_spouse_plan=join)
+
+
+def _coverage(result):
+    return [p["coverage"] for p in result.after["coverage"]]
+
+
+def test_joining_the_spouses_plan_covers_the_household_in_either_order():
+    household = _md_single_marketplace()
+    baby_first = compare_multiple(household, [NewChild(), _marriage(True, 7_200)])
+    marriage_first = compare_multiple(household, [_marriage(True, 7_200), NewChild()])
+    assert _coverage(baby_first) == ["employer", "employer", "employer"]
+    assert _coverage(marriage_first) == ["employer", "employer", "employer"]
+    for result in (baby_first, marriage_first):
+        health = result.after["healthPremiums"]
+        assert health["marketplacePremiums"] == 0
+        assert health["employerPremiums"] == 7_200
+    assert baby_first.net_income_after == pytest.approx(marriage_first.net_income_after, abs=0.1)
+
+
+def test_not_joining_keeps_your_coverage():
+    result = compare(_md_single_marketplace(), _marriage(False))
+    assert _coverage(result) == ["marketplace", "employer"]
+    assert result.after["healthPremiums"]["marketplacePremiums"] > 0
+
+
+def test_joining_needs_a_spouse_plan():
+    errors = Marriage(spouse_age=30, join_spouse_plan=True).validate(_md_single_marketplace())
+    assert any("spouse to have one" in e for e in errors)
+
+
+def test_declining_an_affordable_spouse_plan_costs_the_credit():
+    household = Household(state="MD", county="BALTIMORE_COUNTY_MD",
+                          members=[Person(age=27, employment_income=30_000)])
+
+    def declined(family_premium):
+        return compare(household, Marriage(
+            spouse_age=30, spouse_employment_income=30_000, spouse_has_esi=True,
+            spouse_esi_premium=1_800, spouse_esi_family_premium=family_premium,
+        )).after
+
+    affordable, not_affordable = declined(4_800), declined(7_200)
+    assert affordable["employerOffer"]["affordable"]
+    assert not not_affordable["employerOffer"]["affordable"]
+    assert affordable["coverage"][0]["coverage"] == "marketplace"
+    # Barred from the credit, the head loses Maryland's young-adult help too.
+    assert affordable["healthPremiums"]["statePremiumAssistance"] == 0
+    assert not_affordable["healthPremiums"]["statePremiumAssistance"] > 0

@@ -43,6 +43,8 @@ class Pregnancy(LifeEvent):
             return errors
 
         member = household.members[self.member_index]
+        if member not in household.adults:
+            errors.append("Only you or your spouse can be pregnant here")
         if member.is_pregnant:
             errors.append("Member is already pregnant")
         return errors

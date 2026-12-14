@@ -10,6 +10,15 @@ from crossroads.household import Household
 from .base import LifeEvent
 
 
+def drop_dependents_without_a_plan(household: Household) -> None:
+    """End dependents' employer coverage when no adult in the household
+    keeps a plan through their own job; otherwise they are assumed to move
+    to that adult's plan."""
+    if not any(m.holds_esi for m in household.members if m.is_tax_unit_head or m.is_tax_unit_spouse):
+        for m in household.members:
+            m.has_esi = False
+
+
 class ESILossType(str, Enum):
     """Who is losing ESI coverage."""
 
@@ -54,18 +63,13 @@ class LosingESI(LifeEvent):
     def apply(self, household: Household) -> Household:
         """End employer coverage for the head, the spouse or both.
 
-        Children are on an adult's employer plan; they lose it when no adult
-        in the household keeps employer coverage.
+        Children, and a spouse on the other's plan, lose coverage when no
+        adult keeps an employer plan through their own job.
         """
         new_household = household.copy()
         for i in self._affected(new_household):
             new_household.members[i].has_esi = False
-        adults_covered = any(
-            m.has_esi for m in new_household.members if m.is_tax_unit_head or m.is_tax_unit_spouse
-        )
-        if not adults_covered:
-            for m in new_household.members:
-                m.has_esi = False
+        drop_dependents_without_a_plan(new_household)
         return new_household
 
     def validate(self, household: Household) -> list[str]:

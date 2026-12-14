@@ -8,7 +8,8 @@ import { DEFAULT_YEAR } from '@/lib/states';
 //    &income=40000&change=losing_employment&losing_employment.weeksOut=39
 //
 // Married households add spouse_age and spouse_income; children=4,9 lists
-// child ages; esi=you|spouse|both marks employer coverage. Each change is a
+// child ages; esi=you|spouse|both marks employer coverage; pregnant=you|spouse
+// marks a pregnancy; plan=bronze picks the bronze marketplace plan. Each change is a
 // change=<type> entry, in order, and its settings are <type>.<setting>. A
 // link with a household and no change opens the change step.
 //
@@ -27,9 +28,13 @@ type ParamType = 'number' | 'numbers' | 'boolean' | 'string';
 // The change settings a link carries, by name, and how to read them back.
 const PARAM_TYPES: Record<string, ParamType> = {
   numBabies: 'number',
+  birthParent: 'string',
   spouseAge: 'number',
   spouseIncome: 'number',
   spouseHasESI: 'boolean',
+  spouseEsiPremium: 'number',
+  joinSpousePlan: 'boolean',
+  spouseFamilyPremium: 'number',
   spouseChildAges: 'numbers',
   childrenKeeping: 'number',
   newState: 'string',
@@ -42,8 +47,15 @@ const PARAM_TYPES: Record<string, ParamType> = {
   claimMonth: 'number',
   quarterlyWages: 'numbers',
   partTimeWeeklyEarnings: 'number',
+  cobra: 'boolean',
+  cobraPremium: 'number',
   weeksWorked: 'number',
   hoursPerWeek: 'number',
+  startMonth: 'number',
+  hasESI: 'boolean',
+  esiPremium: 'number',
+  spouseJoins: 'boolean',
+  familyPremium: 'number',
 };
 
 const isMarried = (status: Household['filingStatus']) =>
@@ -71,6 +83,21 @@ export function scenarioQuery(household: Household, events: SelectedEvent[]): st
   const spouseESI = married && household.spouseHasESI;
   const esi = household.hasESI ? (spouseESI ? 'both' : 'you') : spouseESI ? 'spouse' : null;
   if (esi) pairs.push(['esi', esi]);
+  if (esi === 'both' && household.sharedPlan) pairs.push(['esi_plan', household.sharedPlan]);
+  const optional: [string, number | undefined, boolean][] = [
+    ['esi_premium', household.esiPremium, household.hasESI],
+    ['spouse_esi_premium', household.spouseEsiPremium, spouseESI],
+    ['esi_family_premium', household.esiFamilyPremium, household.hasESI],
+    ['spouse_esi_family_premium', household.spouseEsiFamilyPremium, spouseESI],
+  ];
+  for (const [key, value, covered] of optional) if (covered && value) pairs.push([key, String(value)]);
+  if (household.childrenOnPlan === false && household.childAges.length > 0 && (household.hasESI || spouseESI)) {
+    pairs.push(['children_on_plan', 'no']);
+  }
+  if (household.pregnant === 'you' || (household.pregnant === 'spouse' && married)) {
+    pairs.push(['pregnant', household.pregnant]);
+  }
+  if (household.marketplacePlan === 'bronze') pairs.push(['plan', 'bronze']);
   for (const event of events) {
     pairs.push(['change', event.type]);
     for (const [name, value] of Object.entries(event.params)) {
@@ -152,6 +179,28 @@ export function readScenario(search: string | URLSearchParams): Scenario | null 
   if (county) household.county = county.toUpperCase();
   const zip = query.get('zip');
   if (zip) household.zipCode = zip;
+  const plan = query.get('esi_plan');
+  if (household.hasESI && household.spouseHasESI && (plan === 'you' || plan === 'spouse')) household.sharedPlan = plan;
+  const amount = (key: string, covered: boolean) => {
+    const value = number(key, 0);
+    return covered && value > 0 ? value : undefined;
+  };
+  const premiums = {
+    esiPremium: amount('esi_premium', household.hasESI),
+    spouseEsiPremium: amount('spouse_esi_premium', household.spouseHasESI),
+    esiFamilyPremium: amount('esi_family_premium', household.hasESI),
+    spouseEsiFamilyPremium: amount('spouse_esi_family_premium', household.spouseHasESI),
+  };
+  for (const [key, value] of Object.entries(premiums)) {
+    if (value !== undefined) (household as unknown as Record<string, number>)[key] = value;
+  }
+  const covered = household.hasESI || household.spouseHasESI;
+  if (query.get('children_on_plan') === 'no' && covered && household.childAges.length > 0) {
+    household.childrenOnPlan = false;
+  }
+  const pregnant = query.get('pregnant');
+  if (pregnant === 'you' || (pregnant === 'spouse' && married)) household.pregnant = pregnant;
+  if (query.get('plan') === 'bronze') household.marketplacePlan = 'bronze';
 
   const events = query
     .getAll('change')

@@ -45,7 +45,7 @@ class ChildAgingOut(LifeEvent):
         if self.aging_out_type == AgingOutType.HEALTH_INSURANCE_26:
             return f"Child turning {age} (loses dependent health coverage)"
         elif self.aging_out_type == AgingOutType.DEPENDENT_19:
-            return f"Child turning {age} (loses child tax credit eligibility)"
+            return f"Child turning {age} (loses Child Tax Credit eligibility)"
         else:
             return f"Child turning {age} (loses dependent status)"
 
