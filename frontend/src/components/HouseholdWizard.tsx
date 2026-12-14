@@ -5,6 +5,7 @@ import { Household, US_STATES } from '@/types';
 import { LA_COUNTY, onlyCounty } from '@/lib/counties';
 import { DEFAULT_YEAR, ESI_AFFORDABILITY, TAX_YEARS } from '@/lib/states';
 import CountyPicker from './CountyPicker';
+import { FORM_ACTION } from '@/lib/analytics';
 
 interface HouseholdWizardProps {
   onComplete: (household: Household) => void;
@@ -326,7 +327,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
 
       <div className="card p-8 animate-fadeIn" key={step}>
         {step === 1 && (
-          <form onSubmit={(e) => { e.preventDefault(); if (step1Valid) goNext(); }}>
+          <form action={FORM_ACTION} onSubmit={(e) => { e.preventDefault(); if (step1Valid) goNext(); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">Where do you live?</h2>
             <p className="text-sm text-gray-500 mb-6">
               State, county and tax year set which programs, rates and premiums apply.
@@ -411,7 +412,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
         )}
 
         {step === 3 && (
-          <form onSubmit={(e) => { e.preventDefault(); if (step3Valid) goNext(); }}>
+          <form action={FORM_ACTION} onSubmit={(e) => { e.preventDefault(); if (step3Valid) goNext(); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">
               {married ? 'About you and your spouse' : 'About you'}
             </h2>
@@ -487,7 +488,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
         )}
 
         {step === 4 && (
-          <form onSubmit={(e) => { e.preventDefault(); if (step4Valid) goNext(); }}>
+          <form action={FORM_ACTION} onSubmit={(e) => { e.preventDefault(); if (step4Valid) goNext(); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">
               {married ? 'What do you each earn per year?' : 'What do you earn per year?'}
             </h2>
@@ -518,7 +519,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
         )}
 
         {step === 5 && !married && (
-          <form onSubmit={(e) => { e.preventDefault(); selectESI(true, false); }}>
+          <form action={FORM_ACTION} onSubmit={(e) => { e.preventDefault(); selectESI(true, false); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">
               Do you have health insurance through an employer?
             </h2>
@@ -558,7 +559,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
         )}
 
         {step === 5 && married && (
-          <form onSubmit={(e) => { e.preventDefault(); selectESI(hasESI, spouseHasESI); }}>
+          <form action={FORM_ACTION} onSubmit={(e) => { e.preventDefault(); selectESI(hasESI, spouseHasESI); }}>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">
               Who has health insurance through an employer?
             </h2>
@@ -640,6 +641,7 @@ export default function HouseholdWizard({ onComplete, onPartialChange, initial }
 
         {step === 6 && hasKids === 'yes' && (
           <form
+            action={FORM_ACTION}
             onSubmit={(e) => {
               e.preventDefault();
               if (childAges.length > 0) handleComplete(childAges);

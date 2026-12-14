@@ -38,6 +38,14 @@ function send(action: string, params: Params = {}) {
   if (pending.length === 1) flush();
 }
 
+/**
+ * The action for every form on the site. A form without one submits to the
+ * page's own address, query included, and the tag reports that address as
+ * form_destination on form_start and form_submit; "?" is the same page with
+ * an empty query. The forms never submit (each handler prevents it).
+ */
+export const FORM_ACTION = '?';
+
 // The browser's own History.replaceState, taken when this module loads,
 // before the tag does: the tag wraps history.replaceState and records a page
 // view, with the full address, on every change.
