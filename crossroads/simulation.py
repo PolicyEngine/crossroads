@@ -6,6 +6,8 @@ import sys
 from functools import lru_cache
 from typing import Any
 
+from .number_inputs import read_number_inputs
+
 
 @lru_cache(maxsize=1)
 def get_system():
@@ -22,7 +24,8 @@ def get_system():
 def simulation(situation: dict[str, Any]):
     from policyengine_us import Simulation
 
-    return Simulation(tax_benefit_system=get_system(), situation=situation)
+    system = get_system()
+    return Simulation(tax_benefit_system=system, situation=read_number_inputs(situation, system))
 
 
 GROUPS = ("tax_units", "families", "spm_units", "households", "marital_units")

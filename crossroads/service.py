@@ -7,6 +7,7 @@ income curve across the head's earnings.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -43,9 +44,26 @@ MAX_MONTHLY_PREMIUM = 10_000
 MAX_EVENTS = 5
 
 
+def _float(value: Any, name: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a number")
+    return number
+
+
+def _int(value: Any, name: str) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} must be a whole number") from None
+
+
 def _number(data: dict, key: str, default: float, low: float, high: float) -> float:
     value = data.get(key, default)
-    value = default if value is None else float(value)
+    value = default if value is None else _float(value, key)
     if not low <= value <= high:
         raise ValueError(f"{key} must be between {low:,.0f} and {high:,.0f}")
     return value
@@ -66,7 +84,7 @@ def create_household_from_request(data: dict) -> Household:
     state = str(data.get("state", "CA")).upper()
     if state not in STATE_NAMES:
         raise ValueError(f"Unknown state: {state}")
-    year = int(data.get("year") or YEAR)
+    year = _int(data.get("year") or YEAR, "year")
     if year not in TAX_YEARS:
         raise ValueError("Tax year must be " + _years_text())
     county, zip_code = _location(state, data.get("county"), data.get("zipCode"))
@@ -105,7 +123,7 @@ def create_household_from_request(data: dict) -> Household:
     # coverage, unless the household says they aren't.
     family_esi = children_on_plan and any(m.has_esi for m in members)
     for age in child_ages:
-        age = int(age)
+        age = _int(age, "childAges")
         if not 0 <= age <= 25:
             raise ValueError("Child ages must be between 0 and 25")
         members.append(Person(age=age, has_esi=family_esi))
@@ -159,7 +177,7 @@ def _start_month(params: dict) -> int:
 
 def _optional_float(params: dict, key: str) -> float | None:
     value = params.get(key)
-    return None if value is None else float(value)
+    return None if value is None else _float(value, key)
 
 
 def create_event_from_request(event_type: str, params: dict, household: Household) -> LifeEvent:
@@ -176,7 +194,7 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
                 (i for i, m in enumerate(household.members) if m.is_pregnant and m in household.adults),
                 None,
             )
-        return NewChild(count=int(params.get("numBabies", 1)), birth_parent=birth_parent)
+        return NewChild(count=_int(params.get("numBabies", 1), "numBabies"), birth_parent=birth_parent)
     if event_type == "moving_states":
         new_state = str(params.get("newState", "TX")).upper()
         if new_state not in STATE_NAMES:
@@ -186,9 +204,9 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     if event_type == "getting_married":
         spouse_esi = bool(params.get("spouseHasESI", False))
         return Marriage(
-            spouse_age=int(params.get("spouseAge", 30)),
-            spouse_employment_income=float(params.get("spouseIncome", 0)),
-            spouse_children=[Person(age=int(a), has_esi=spouse_esi)
+            spouse_age=_int(params.get("spouseAge", 30), "spouseAge"),
+            spouse_employment_income=_float(params.get("spouseIncome", 0), "spouseIncome"),
+            spouse_children=[Person(age=_int(a, "spouseChildAges"), has_esi=spouse_esi)
                              for a in params.get("spouseChildAges", [])],
             spouse_has_esi=spouse_esi,
             spouse_esi_premium=_annual_premium(params, "spouseEsiPremium") if spouse_esi else 0.0,
@@ -220,14 +238,14 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
         weeks_worked = params.get("weeksWorked")
         return LosingEmployment(
             member_index=_member_index(household, str(params.get("who", "you"))),
-            weeks_out_of_work=int(params.get("weeksOut", 13)),
-            quarterly_wages=None if quarters is None else [float(q) for q in quarters],
-            weeks_worked=None if weeks_worked is None else int(weeks_worked),
-            hours_per_week=float(params.get("hoursPerWeek", 40)),
+            weeks_out_of_work=_int(params.get("weeksOut", 13), "weeksOut"),
+            quarterly_wages=None if quarters is None else [_float(q, "quarterlyWages") for q in quarters],
+            weeks_worked=None if weeks_worked is None else _int(weeks_worked, "weeksWorked"),
+            hours_per_week=_float(params.get("hoursPerWeek", 40), "hoursPerWeek"),
             # partTimeWeeklyHours, sent by older links, is ignored: no state
             # model reads hours worked in a claimed week any more.
-            part_time_weekly_earnings=float(params.get("partTimeWeeklyEarnings", 0)),
-            claim_month=int(params.get("claimMonth", 12)),
+            part_time_weekly_earnings=_float(params.get("partTimeWeeklyEarnings", 0), "partTimeWeeklyEarnings"),
+            claim_month=_int(params.get("claimMonth", 12), "claimMonth"),
             cobra=bool(params.get("cobra", False)),
             cobra_premium=_annual_premium(params, "cobraPremium"),
         )
@@ -237,7 +255,7 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
     if event_type == "divorce":
         children = [i for i, m in enumerate(household.members)
                     if not (m.is_tax_unit_head or m.is_tax_unit_spouse)]
-        keeping = int(params.get("childrenKeeping", len(children)))
+        keeping = _int(params.get("childrenKeeping", len(children)), "childrenKeeping")
         if not 0 <= keeping <= len(children):
             raise ValueError("childrenKeeping must be between 0 and the number of children")
         return Divorce(children_leave_with_spouse=children[keeping:] or None)
@@ -253,7 +271,7 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             index = next((i for i, m in enumerate(household.members) if m.is_pregnant), 0)
         return EndingPregnancy(member_index=index)
     if event_type == "unemployment":
-        return Unemployment(unemployment_compensation=float(params.get("unemploymentBenefits", 15000)))
+        return Unemployment(unemployment_compensation=_float(params.get("unemploymentBenefits", 15000), "unemploymentBenefits"))
     if event_type == "medicare_transition":
         return MedicareTransition()
     if event_type == "child_aging_out":
@@ -336,7 +354,7 @@ def cliff(data: dict) -> dict[str, Any]:
         income_max = int(_number(data, "incomeMax", 150_000, 1, MAX_INCOME))
         if income_max <= income_min:
             raise ValueError("incomeMax must be above incomeMin")
-        num_points = int(min(max(int(data.get("numPoints", 30)), 2), 101))
+        num_points = int(min(max(_int(data.get("numPoints", 30), "numPoints"), 2), 101))
         results = calculate_cliff_analysis(household, income_min, income_max, num_points)
         head = next(m for m in household.members if m.is_tax_unit_head)
         return {
