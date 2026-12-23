@@ -61,6 +61,12 @@ def _int(value: Any, name: str) -> int:
         raise ValueError(f"{name} must be a whole number") from None
 
 
+def _list(value: Any, name: str) -> list:
+    if not isinstance(value, list):
+        raise ValueError(f"{name} must be a list")
+    return value
+
+
 def _number(data: dict, key: str, default: float, low: float, high: float) -> float:
     value = data.get(key, default)
     value = default if value is None else _float(value, key)
@@ -115,7 +121,7 @@ def create_household_from_request(data: dict) -> Household:
     for member, key in zip(members, ("esiFamilyPremium", "spouseEsiFamilyPremium")):
         if member.holds_esi:
             member.esi_family_premium = _optional_annual_premium(data, key)
-    child_ages = list(data.get("childAges") or [])
+    child_ages = _list(data.get("childAges") or [], "childAges")
     children_on_plan = bool(data.get("childrenOnPlan", True))
     if len(child_ages) > MAX_CHILDREN:
         raise ValueError(f"At most {MAX_CHILDREN} children")
@@ -207,7 +213,7 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
             spouse_age=_int(params.get("spouseAge", 30), "spouseAge"),
             spouse_employment_income=_float(params.get("spouseIncome", 0), "spouseIncome"),
             spouse_children=[Person(age=_int(a, "spouseChildAges"), has_esi=spouse_esi)
-                             for a in params.get("spouseChildAges", [])],
+                             for a in _list(params.get("spouseChildAges", []), "spouseChildAges")],
             spouse_has_esi=spouse_esi,
             spouse_esi_premium=_annual_premium(params, "spouseEsiPremium") if spouse_esi else 0.0,
             join_spouse_plan=spouse_esi and bool(params.get("joinSpousePlan", False)),
@@ -239,7 +245,10 @@ def create_event_from_request(event_type: str, params: dict, household: Househol
         return LosingEmployment(
             member_index=_member_index(household, str(params.get("who", "you"))),
             weeks_out_of_work=_int(params.get("weeksOut", 13), "weeksOut"),
-            quarterly_wages=None if quarters is None else [_float(q, "quarterlyWages") for q in quarters],
+            quarterly_wages=(
+                None if quarters is None
+                else [_float(q, "quarterlyWages") for q in _list(quarters, "quarterlyWages")]
+            ),
             weeks_worked=None if weeks_worked is None else _int(weeks_worked, "weeksWorked"),
             hours_per_week=_float(params.get("hoursPerWeek", 40), "hoursPerWeek"),
             # partTimeWeeklyHours, sent by older links, is ignored: no state
